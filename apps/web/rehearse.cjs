@@ -33,6 +33,9 @@ const url = process.env.SUITE_URL || "http://127.0.0.1:3000";
   const open = async (p) => {
     await page.goto(url + "/" + p);
     await page.locator("article").waitFor();
+    const logo = page.locator(".word");
+    assert.equal(await logo.textContent(), "AI Media Intelligence Copilot");
+    assert.ok(await logo.evaluate((el) => el.scrollWidth <= el.clientWidth));
   };
   const path = "../../docs/screenshots/";
   try {

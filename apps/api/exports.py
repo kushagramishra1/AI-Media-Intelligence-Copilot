@@ -2,6 +2,8 @@ from io import BytesIO, StringIO
 import csv
 from .graph import N
 
+PRODUCT_NAME = "AI Media Intelligence Copilot"
+
 
 def safe(v):
     if isinstance(v, str) and v.lstrip().startswith(("=", "-", "+", "@")):
@@ -17,6 +19,8 @@ def sheet(data, fmt):
     from openpyxl import Workbook
 
     w = Workbook()
+    w.properties.creator = PRODUCT_NAME
+    w.properties.title = PRODUCT_NAME
     s = w.active
     s.title = "Evidence"
     for row in data:
@@ -35,7 +39,7 @@ def render(rep, fmt):
     o = data["results"]
     r = o[N[7]]
     heading = f"{m['dataset']}  /  {rep['status']}  /  {o[N[6]]['status']}"
-    foot = f"{rep['id']}  |  {r['generated']}  |  Rules v{m['rules']['version']}"
+    foot = f"{PRODUCT_NAME}  |  {rep['id']}  |  {r['generated']}  |  Rules v{m['rules']['version']}"
     sections = {
         "Executive overview": [
             f"{m['start']} to {m['end']} IST   /   {r['mode']}",
@@ -91,12 +95,16 @@ def render(rep, fmt):
         from reportlab.pdfgen.canvas import Canvas
 
         doc = Canvas(f, pagesize=(720, 500))
+        doc.setTitle(PRODUCT_NAME)
+        doc.setAuthor(PRODUCT_NAME)
     else:
         from pptx import Presentation
         from pptx.util import Inches, Pt
         from pptx.dml.color import RGBColor
 
         doc = Presentation()
+        doc.core_properties.title = PRODUCT_NAME
+        doc.core_properties.author = PRODUCT_NAME
     for title, lines in sections.items():
         chart = next(
             (

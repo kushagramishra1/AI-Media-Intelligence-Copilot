@@ -82,6 +82,22 @@ def enqueue(c, s, actor, role, preset, end, trigger="Manual", key=None):
         dedup=key,
     )
     c.execute(jobs.insert().values(**j))
+    if hosted:
+        workspace = one(c, datasets, id=s).workspace
+        for name in N[:2] + presets[preset] + N[5:]:
+            put(
+                c,
+                checkpoints,
+                scope=s,
+                id=ident + name,
+                run=ident,
+                node=name,
+                workspace=workspace,
+                status="queued",
+                inputs={"manifest": ident, "dataset": s},
+                retries=0,
+                lease=0,
+            )
     event(c, j, N[0], "queued")
     log(c, s, actor, "Queued " + preset, ident)
     return ident
@@ -92,6 +108,7 @@ def tick(c):
     for r in c.execute(
         select(schedules)
         .where(schedules.c.enabled == 1, schedules.c.due <= now())
+        .limit(10)
         .with_for_update(skip_locked=True)
     ).mappings():
         enqueue(
@@ -105,6 +122,15 @@ def tick(c):
             str(r.due) + r.id,
         )
         put(c, schedules, **{**r, "due": next_due(r.weekday, r.hour, r.minute)})
+    priority = [jobs.c.created]
+    if hosted and c.dialect.name == "postgresql":
+        # Pop and lease commit together. A lost wake-up cannot lose the durable run.
+        if c.exec_driver_sql("select to_regclass('pgmq.q_media_suite_jobs')").scalar():
+            wanted = c.exec_driver_sql(
+                "select message->>'run' from pgmq.pop('media_suite_jobs')"
+            ).scalar()
+            if wanted:
+                priority.insert(0, (jobs.c.id == wanted).desc())
     j = (
         c.execute(
             select(jobs)
@@ -112,7 +138,7 @@ def tick(c):
                 (jobs.c.status == "queued")
                 | ((jobs.c.status == "running") & (jobs.c.lease < now()))
             )
-            .order_by(jobs.c.created)
+            .order_by(*priority)
             .limit(1)
             .with_for_update(skip_locked=True)
         )
@@ -121,7 +147,12 @@ def tick(c):
     )
     if j:
         job = dict(j)
-        job.update(status="running", lease=now() + 30, token=uid(), updated=now())
+        job.update(
+            status="running",
+            lease=now() + (310 if hosted else 30),
+            token=uid(),
+            updated=now(),
+        )
         put(c, jobs, **job)
         return job
 
@@ -294,20 +325,36 @@ def node(name):
             old = one(c, tasks, id=key, scope=s)
             if old:
                 return dict(outputs={name: old.result})
+            if hosted:
+                cp = one(c, checkpoints, id=key, scope=s)
+                if cp.retries >= num("AGENT_MAX_RETRIES", 3) and cp.started:
+                    raise RuntimeError("Retry budget exhausted")
+                c.execute(
+                    checkpoints.update()
+                    .filter_by(scope=s, id=key)
+                    .values(
+                        status="running",
+                        token=j["token"],
+                        lease=j["lease"],
+                        started=now(),
+                        retries=cp.retries + int(bool(cp.started)),
+                        error=None,
+                    )
+                )
             event(c, j, name, "running")
         start = now()
-        for attempt in range(num("AGENT_MAX_RETRIES", 3) + 1):
+        for attempt in range(1 if hosted else num("AGENT_MAX_RETRIES", 3) + 1):
             try:
                 result = calculate(name, state)
                 if now() - start > num("AGENT_TIMEOUT_SECONDS", 120):
                     raise TimeoutError()
                 break
             except OperationalError:
-                if attempt >= num("AGENT_MAX_RETRIES", 3) or name == N[7]:
+                if hosted or attempt >= num("AGENT_MAX_RETRIES", 3) or name == N[7]:
                     raise
                 time.sleep(0.15 * 2**attempt)
             except Exception:
-                if name not in N[2:5]:
+                if hosted or name not in N[2:5]:
                     raise
                 traceback.print_exc()
                 result = dict(error="Check input data and retry this analysis.")
@@ -316,6 +363,18 @@ def node(name):
             if not active(c, j):
                 raise InterruptedError()
             put(c, tasks, id=key, scope=s, run=j["id"], node=name, result=result)
+            if hosted:
+                c.execute(
+                    checkpoints.update()
+                    .filter_by(scope=s, id=key)
+                    .values(
+                        status="partial" if result.get("error") else "completed",
+                        output=key,
+                        finished=now(),
+                        lease=0,
+                        error=result.get("error"),
+                    )
+                )
             event(
                 c,
                 j,
@@ -328,7 +387,7 @@ def node(name):
     return run
 
 
-def build(preset):
+def build(preset, stop=None):
     graph = StateGraph(State)
     for name in N[:2] + presets[preset] + N[5:]:
         graph.add_node(name, node(name))
@@ -340,7 +399,85 @@ def build(preset):
     graph.add_edge(N[5], N[6])
     graph.add_edge(N[6], N[7])
     graph.add_edge(N[7], END)
-    return graph.compile()
+    return graph.compile(interrupt_after=stop)
+
+
+def bounded(j):
+    """Replay completed LangGraph nodes from SQL, execute one outstanding superstep."""
+    s, key = j["scope"], j["id"]
+    with engine.connect() as c:
+        done = {r["node"] for r in rows(c, tasks, scope=s, run=key)}
+        account = one(c, users, id=j["actor"])
+        workspace = one(c, datasets, id=s).workspace
+    stages = [[N[0]], [N[1]], presets[j["preset"]], [N[5]], [N[6]], [N[7]]]
+    stop = next((stage for stage in stages if not set(stage) <= done), None)
+    try:
+        if not account or account.memberships.get(workspace) not in (
+            "Admin",
+            "Analyst",
+        ):
+            raise PermissionError()
+        output = build(j["preset"], stop).invoke(
+            dict(job=j, outputs={}), {"max_concurrency": 3}
+        )["outputs"]
+        status = "queued"
+        if N[7] in output:
+            status = {
+                "Validated": "waiting_for_review",
+                "Incomplete": "partial",
+                "Blocked": "failed",
+            }[output[N[6]]["status"]]
+    except InterruptedError:
+        return
+    except Exception as exc:
+        with engine.begin() as c:
+            if not active(c, j):
+                return
+            failed = [
+                r
+                for r in rows(c, checkpoints, scope=s, run=key)
+                if r["status"] == "running"
+            ]
+            retry = (
+                bool(failed)
+                and not isinstance(exc, PermissionError)
+                and all(r["retries"] < num("AGENT_MAX_RETRIES", 3) for r in failed)
+            )
+            status = "queued" if retry else "failed"
+            c.execute(
+                checkpoints.update()
+                .filter_by(scope=s, run=key, status="running")
+                .values(
+                    status=status, error=type(exc).__name__, lease=0, finished=now()
+                )
+            )
+            c.execute(
+                jobs.update()
+                .filter_by(scope=s, id=key)
+                .values(status=status, updated=now(), lease=0)
+            )
+            event(c, j, "Analysis", status, type(exc).__name__)
+        return
+    with engine.begin() as c:
+        if not active(c, j):
+            return
+        if N[7] in output:
+            put(
+                c,
+                reports,
+                id=key,
+                scope=s,
+                status="Draft",
+                payload=dict(manifest=j["manifest"], results=output),
+                created=now(),
+            )
+            event(c, j, "Analysis", status)
+            log(c, s, j["actor"], "Analysis", key, "running", status)
+        c.execute(
+            jobs.update()
+            .filter_by(scope=s, id=key)
+            .values(status=status, updated=now(), lease=0, token=None)
+        )
 
 
 def execute(j):

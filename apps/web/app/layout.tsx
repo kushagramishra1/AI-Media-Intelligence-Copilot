@@ -1,6 +1,7 @@
+import { PRODUCT_NAME } from "./brand";
 import "@fontsource-variable/inter";
 import "./style.css";
-export const metadata = { title: "Media Intelligence Suite" };
+export const metadata = { title: PRODUCT_NAME, applicationName: PRODUCT_NAME };
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">

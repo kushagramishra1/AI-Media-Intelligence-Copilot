@@ -37,7 +37,7 @@ def policy(s, p):
             and yes("CLOUD_AI_ENABLED")
             and bool(env("GROQ_API_KEY"))
         )
-    return yes("OLLAMA_ENABLED", "true")
+    return not hosted and yes("OLLAMA_ENABLED", "true")
 
 
 def stats(c, s):
@@ -79,6 +79,19 @@ def stats(c, s):
 
 
 def request(s, p, model, path, deadline, data=None):
+    # The shared SQL admission lock limits concurrent calls across functions.
+    # Wait briefly for a free slot, then fall back within the interaction deadline.
+    until = min(deadline, now() + 2)
+    while True:
+        try:
+            return admitted_request(s, p, model, path, deadline, data)
+        except ValueError as error:
+            if str(error) != "busy" or now() + 0.25 >= until:
+                raise
+            time.sleep(random.uniform(0.12, 0.25))
+
+
+def admitted_request(s, p, model, path, deadline, data=None):
     if not policy(s, p):
         raise ValueError("policy")
     cloud = p == "groq"

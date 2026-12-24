@@ -100,14 +100,20 @@ def test_workflow(client, monkeypatch):
         start = time.monotonic()
         raw = client.get(base + fmt).content
         print(fmt, time.monotonic() - start, len(raw))
+        if fmt in ("pdf", "csv"):
+            assert b"AI Media Intelligence Copilot" in raw
         if fmt == "pdf":
             assert raw.startswith(b"%PDF") and b"%%EOF" in raw
         if fmt == "csv":
             assert b"24,860" in raw
         if fmt == "xlsx":
-            assert "Synthetic data" in load_workbook(io.BytesIO(raw)).active["A1"].value
+            book = load_workbook(io.BytesIO(raw))
+            assert book.properties.creator == "AI Media Intelligence Copilot"
+            assert "Synthetic data" in book.active["A1"].value
         if fmt == "pptx":
-            assert len(Presentation(io.BytesIO(raw)).slides) > 5
+            deck = Presentation(io.BytesIO(raw))
+            assert deck.core_properties.title == "AI Media Intelligence Copilot"
+            assert len(deck.slides) > 5
     login_as(client, "Admin")
 
 

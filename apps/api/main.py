@@ -16,22 +16,33 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import Field
 from .copilot import *
 from .seed import seed
-from .exports import render, sheet
+from . import cloud
+from .exports import PRODUCT_NAME, render, sheet
 from .uploads import parse, publish, fields, examples
 from .providers import stats
 
 
 @asynccontextmanager
 async def lifespan(app):
-    with engine.begin() as c:
-        seed(c)
+    if demo:
+        with engine.begin() as c:
+            seed(c)
     yield
 
 
-app = FastAPI(title="Media Intelligence Suite", lifespan=lifespan)
-app.add_middleware(
-    TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "api", "testserver"]
-)
+app = FastAPI(title=PRODUCT_NAME, lifespan=lifespan)
+if not hosted:
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=["localhost", "127.0.0.1", "api", "testserver"],
+    )
+else:
+
+    @app.middleware("http")
+    async def private_response(request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 
 
 @app.exception_handler(RequestValidationError)
@@ -57,6 +68,8 @@ def require(test, msg="Permission denied.", code=403):
 
 
 def connection():
+    if engine is None:
+        raise HTTPException(503, "Database connection pending")
     with engine.begin() as c:
         yield c
 
@@ -65,6 +78,10 @@ DB = Depends(connection)
 
 
 def session(req: Request, c=DB):
+    if hosted:
+        user = cloud.identity(req, c)
+        cloud.limit(user.actor, req.method, c)
+        return user
     u = one(c, sessions, id=req.cookies.get("mis", ""))
     require(u and u.expires > now(), "Sign in again.", 401)
     if req.method != "GET":
@@ -118,6 +135,7 @@ class Login(BaseModel):
 
 @app.post("/api/login")
 def login(b: Login, res: Response, req: Request, c=DB):
+    require(not hosted, "Use Supabase Auth")
     require(req.headers.get("x-suite") == "local")
     previous = one(c, sessions, id=req.cookies.get("mis", ""))
     if demo:
@@ -167,22 +185,66 @@ def logout(res: Response, u=U, c=DB):
     return True
 
 
+@app.post("/api/internal/consume")
+def consume(req: Request):
+    expected = env("CRON_SECRET", "")
+    require(
+        hosted
+        and len(expected) >= 32
+        and hmac.compare_digest(
+            req.headers.get("authorization", "").encode(),
+            ("Bearer " + expected).encode(),
+        )
+    )
+    require(engine is not None, "Database unavailable", 503)
+    with engine.begin() as c:
+        job = tick(c)
+    if job:
+        bounded(job)
+    return {"claimed": bool(job)}
+
+
 @app.get("/api/health")
 def healthcheck():
     return {"demo": demo}
 
 
 @app.get("/api/ready")
-def ready(c=DB):
-    return dict(
-        worker=(one(c, service, id="worker") or {}).get("value", 0) > now() - 20,
-        seed=bool(one(c, datasets, id="demo")),
-        database=True,
+def ready(response: Response):
+    result = dict(
+        backend=True,
+        database=False,
+        worker=False,
+        seed=False,
+        auth=cloud.configured,
+        storage=cloud.private_buckets(int(now() // 60)) if hosted else False,
+        ai=bool(
+            yes("CLOUD_AI_ENABLED")
+            and env("GROQ_API_KEY")
+            and not yes("FORCE_GUIDED_OFFLINE")
+        ),
     )
+    if engine is not None:
+        try:
+            with engine.connect() as c:
+                c.execute(select(profiles.c.id).limit(1))
+                result.update(
+                    worker=(one(c, service, id="worker") or {}).get("value", 0)
+                    > now() - (150 if hosted else 20),
+                    seed=bool(one(c, datasets, id="demo")),
+                    database=True,
+                )
+        except Exception:
+            result["database"] = False
+    if hosted and not (result["database"] and result["storage"] and result["auth"]):
+        response.status_code = 503
+    return result
 
 
 def allowed(c, u, d):
-    return demo or d["workspace"] in one(c, users, id=u.actor).memberships
+    return (demo and not hosted) or d["workspace"] in one(
+        c, users, id=u.actor
+    ).memberships
 
 
 @app.get("/api/session")
@@ -192,7 +254,7 @@ def profile(u=U, c=DB):
         role=u.role,
         csrf=u.csrf,
         scope=u.scope,
-        demo=demo,
+        demo=demo and not hosted,
         dataset=one(c, datasets, id=u.scope),
         settings=config(c, u.scope),
         datasets=[d for d in rows(c, datasets) if allowed(c, u, d)],
@@ -210,7 +272,7 @@ def switch(key: str, u=U, c=DB):
             **u,
             "scope": key,
             "role": u.role
-            if demo
+            if demo and not hosted
             else one(c, users, id=u.actor).memberships[d.workspace],
         },
     )
@@ -223,9 +285,19 @@ def template(kind: str, fmt: Literal["csv", "xlsx"], u=U):
     return file(sheet([fields[kind].split(), examples[kind]], fmt), kind, fmt)
 
 
+@app.post("/api/upload-ticket")
+def ticket(u=U, c=DB):
+    require(hosted)
+    analyse(u)
+    ident = uid()
+    return dict(id=ident, url=cloud.signed(cloud.staging(c, u, ident), upload=True))
+
+
 @app.post("/api/imports")
 def upload(
-    filedata: UploadFile = File(),
+    filedata: UploadFile | None = File(None),
+    staged: str = Form(""),
+    filename: str = Form(""),
     kind: str = Form(),
     mapping: str = Form("{}"),
     confirm: bool = Form(False),
@@ -234,10 +306,17 @@ def upload(
 ):
     analyse(u)
     require(kind in fields)
-    try:
+    if staged and hosted:
+        raw = cloud.storage(
+            "GET", "object/authenticated/" + cloud.staging(c, u, staged)
+        ).content
+    else:
+        require(filedata is not None)
         raw = filedata.file.read(5000001)
+        filename = filedata.filename
+    try:
         m = json.loads(mapping)
-        data, preview = parse(kind, filedata.filename, raw, m)
+        data, preview = parse(kind, filename, raw, m)
     except Exception:
         raise HTTPException(
             422, "Choose a valid CSV or XLSX file under 5 MB with up to 20,000 rows."
@@ -248,11 +327,21 @@ def upload(
             one(c, datasets, id=u.scope),
             u.actor,
             kind,
-            filedata.filename,
+            filename,
             raw,
             m,
             data,
         )
+        if hosted:
+            cloud.storage(
+                "POST",
+                "object/uploads/"
+                + cloud.prefix(c, u)
+                + key
+                + "."
+                + filename.split(".")[-1].lower(),
+                raw=raw,
+            )
         put(c, sessions, **{**u, "scope": key})
         preview["scope"] = key
     return preview
@@ -374,6 +463,19 @@ def case_list(u=U, c=DB):
     return sorted(rows(c, cases, scope=u.scope), key=lambda x: -x["created"])
 
 
+@app.post("/api/cases/{key}/export")
+def export_note(key: str, u=U, c=DB):
+    require(hosted)
+    item = get(c, u, cases, key)
+    raw = (
+        PRODUCT_NAME + "\n" + one(c, datasets, id=u.scope).name + "\n" + json.dumps(dict(item), indent=2, ensure_ascii=False)
+    ).encode()
+    path = "exports/" + cloud.prefix(c, u) + "investigations/" + key + ".txt"
+    cloud.storage("POST", "object/" + path, raw=raw)
+    log(c, u.scope, u.actor, "Export investigation", key)
+    return {"url": cloud.signed(path)}
+
+
 @app.post("/api/cases")
 def change_case(b: Change, u=U, c=DB):
     require(u.role != "Viewer")
@@ -485,7 +587,7 @@ def runs(u=U, c=DB):
     }
     return [
         dict(
-            **x,
+            **{k: v for k, v in x.items() if k != "token"},
             report=statuses.get(x["id"]),
             events=sorted(
                 rows(c, events, scope=u.scope, run=x["id"]),
@@ -506,7 +608,12 @@ def run(b: Change, u=U, c=DB):
 @app.post("/api/runs/{key}/{action}")
 def control(key: str, action: Literal["Cancel", "Retry"], u=U, c=DB):
     analyse(u)
-    j = get(c, u, jobs, key)
+    j = (
+        c.execute(select(jobs).filter_by(scope=u.scope, id=key).with_for_update())
+        .mappings()
+        .first()
+    )
+    require(j, "Run unavailable", 404)
     require(
         j.status
         in (
@@ -526,6 +633,15 @@ def control(key: str, action: Literal["Cancel", "Retry"], u=U, c=DB):
             409,
         )
         put(c, jobs, **{**j, "status": "queued", "token": None, "updated": now()})
+        if hosted:
+            c.execute(
+                checkpoints.update()
+                .filter_by(scope=u.scope, run=key)
+                .where(checkpoints.c.output.is_(None))
+                .values(
+                    status="queued", started=None, finished=None, retries=0, lease=0
+                )
+            )
         event(c, j, "Resume", "queued")
         log(c, u.scope, u.actor, "Retry", key)
         return key
@@ -535,6 +651,13 @@ def control(key: str, action: Literal["Cancel", "Retry"], u=U, c=DB):
         .where(jobs.c.status.in_(["queued", "running"]))
         .values(status="cancelled", updated=now())
     )
+    if hosted:
+        c.execute(
+            checkpoints.update()
+            .filter_by(scope=u.scope, run=key)
+            .where(checkpoints.c.output.is_(None))
+            .values(status="cancelled", finished=now(), lease=0)
+        )
     event(c, j, "Analysis", "cancelled")
     log(c, u.scope, u.actor, action, key)
     return key
@@ -546,7 +669,8 @@ def stream(key: str, req: Request, u=U, c=DB):
 
     async def send():
         last = req.headers.get("last-event-id")
-        while not await req.is_disconnected():
+        until = now() + 20
+        while not await req.is_disconnected() and (not hosted or now() < until):
             with engine.connect() as db:
                 if not one(db, sessions, id=u.id, scope=u.scope) or now() > u.expires:
                     return
@@ -625,7 +749,12 @@ def file(raw, key, fmt):
 
 @app.get("/api/downloads/{key}/{fmt}")
 def download(
-    key: str, fmt: Literal["csv", "pdf", "xlsx", "pptx"], draft: bool = False, u=U, c=DB
+    req: Request,
+    key: str,
+    fmt: Literal["csv", "pdf", "xlsx", "pptx"],
+    draft: bool = False,
+    u=U,
+    c=DB,
 ):
     r = get(c, u, reports, key)
     require(
@@ -634,6 +763,24 @@ def download(
         409,
     )
     raw = render(r, fmt)
+    if hosted:
+        from fastapi.responses import RedirectResponse
+
+        path = (
+            ("reports/" if fmt in ("pdf", "pptx") else "exports/")
+            + cloud.prefix(c, u)
+            + key
+            + "-"
+            + r.status
+            + "."
+            + fmt
+        )
+        cloud.storage("POST", "object/" + path, raw=raw)
+        link = cloud.signed(path)
+        log(c, u.scope, u.actor, "Export " + fmt, key, r.status, r.status)
+        if req.headers.get("x-suite") == "local":
+            return {"url": link}
+        return RedirectResponse(link, status_code=303)
     log(c, u.scope, u.actor, "Export " + fmt, key, r.status, r.status)
     return file(raw, key + "-" + r.status, fmt)
 
@@ -688,6 +835,7 @@ def settings(b: Settings, u=U, c=DB):
     admin(u)
     s = u.scope
     old = config(c, s)
+    require(not hosted or b.provider != "ollama", "Ollama is local only")
     require(
         b.provider != "groq"
         or (s == "demo" and yes("CLOUD_AI_ENABLED") and env("GROQ_API_KEY")),

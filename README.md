@@ -1,4 +1,6 @@
-# Media Intelligence Suite
+# AI Media Intelligence Copilot
+
+For the cloud build, follow [Single-project Vercel deployment](docs/VERCEL_SINGLE_PROJECT.md) and [deployment status](DEPLOYMENT_STATUS.md). The local demo instructions below remain separate.
 
 An independent, local discovery demo with synthetic advertising and telemetry. It has no access to private BARC data, generates no official ratings or certificates, and sends no reports externally.
 

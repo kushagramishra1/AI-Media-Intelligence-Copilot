@@ -1,4 +1,4 @@
-# Media Intelligence Suite starter
+# AI Media Intelligence Copilot starter
 
 This folder contains the build instructions and four UI references. Codex will create the application.
 

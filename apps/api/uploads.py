@@ -183,7 +183,7 @@ def parse(kind, name, raw, mapping):
 def publish(c, parent, actor, kind, name, raw, mapping, data):
     from .graph import enqueue
 
-    workspace = parent.workspace if parent.id != "demo" else "uploads"
+    workspace = parent.workspace if parent.id != "demo" or hosted else "uploads"
     digest = hashlib.sha256(
         raw + repr(sorted(mapping.items())).encode() + kind.encode()
     ).hexdigest()

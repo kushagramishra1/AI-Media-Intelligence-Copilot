@@ -1,4 +1,5 @@
 "use client";
+import { PRODUCT_NAME } from "./brand";
 import { useState } from "react";
 import { Header, Run, Dates } from "./workspace";
 import {
@@ -12,6 +13,7 @@ import {
   dateTime,
   fmt,
   saveFile,
+  downloadProtected,
   useApp,
   useData,
 } from "./common";
@@ -167,6 +169,7 @@ export function Report({ id }: { id: string }) {
             {["pdf", "pptx", "xlsx", "csv"].map((x) => (
               <a
                 className="button"
+                onClick={downloadProtected}
                 key={x}
                 href={
                   "/api/downloads/" +
@@ -312,9 +315,14 @@ function Cases() {
             </form>
           )}
           <button
-            onClick={() =>
-              saveFile(x.id + ".txt", brand + "\n" + JSON.stringify(x, null, 2))
-            }
+            onClick={async () => {
+              if (process.env.NEXT_PUBLIC_CLOUD === "true") {
+                const note = await post("cases/" + x.id + "/export");
+                if (note?.url) location.assign(note.url);
+                return;
+              }
+              saveFile(x.id + ".txt", PRODUCT_NAME + "\n" + brand + "\n" + JSON.stringify(x, null, 2));
+            }}
           >
             Export case note
           </button>
@@ -332,7 +340,24 @@ function Sources() {
   async function upload(confirm: boolean) {
     if (!file) return;
     let data = new FormData();
-    data.set("filedata", file);
+    if (process.env.NEXT_PUBLIC_CLOUD === "true" && file.size > 4000000) {
+      if (file.size > 5000000 || !/\.(xlsx|csv)$/i.test(file.name))
+        return toast("Choose a CSV or XLSX up to 5 MB.");
+      const ticket = await post("upload-ticket", {});
+      if (!ticket) return;
+      try {
+        const upload = await fetch(ticket.url, {
+          method: "PUT",
+          body: file,
+          headers: { "Content-Type": "application/octet-stream" },
+        });
+        if (!upload.ok) throw Error();
+      } catch {
+        return toast("Upload unavailable. Please retry.");
+      }
+      data.set("staged", ticket.id);
+      data.set("filename", file.name);
+    } else data.set("filedata", file);
     data.set("kind", kind);
     data.set("mapping", JSON.stringify(mapping));
     data.set("confirm", String(confirm));
@@ -392,7 +417,11 @@ function Sources() {
         <p>
           Download template　
           {["csv", "xlsx"].map((x) => (
-            <a key={x} href={"/api/templates/" + kind + "/" + x}>
+            <a
+              onClick={downloadProtected}
+              key={x}
+              href={"/api/templates/" + kind + "/" + x}
+            >
               {x.toUpperCase()}　
             </a>
           ))}
@@ -460,7 +489,7 @@ function Settings() {
             {user.demo ? "Switch demo identity" : "Account"}
           </button>
         </section>
-        {user.role === "Admin" && user.scope === "demo" && (
+        {user.demo && user.role === "Admin" && user.scope === "demo" && (
           <section>
             <h2>Reset synthetic workspace</h2>
             <p>
@@ -514,7 +543,9 @@ function Settings() {
             }}
           >
             <select name="provider" defaultValue={r.provider}>
-              <option value="ollama">Local AI</option>
+              {process.env.NEXT_PUBLIC_CLOUD !== "true" && (
+                <option value="ollama">Local AI</option>
+              )}
               <option value="guided">Guided offline</option>
               <option disabled={!q.data?.cloud} value="groq">
                 Cloud AI · opt in for synthetic aggregates
@@ -541,7 +572,7 @@ function Settings() {
                 <br />
                 Cached responses · {q.data?.hits || 0}
               </p>
-              <label>
+              <label hidden={process.env.NEXT_PUBLIC_CLOUD === "true"}>
                 Ollama model
                 <input name="model" list="models" defaultValue={r.model} />
               </label>

@@ -10,9 +10,9 @@ channels = ["Orbit Hindi", "Peak Tamil", "Vista Marathi"] + [
 ]
 
 
-def seed(c):
+def seed(c, *, provision=False):
     lock(c, "seed")
-    if not demo or one(c, datasets, id="demo"):
+    if not (demo or provision) or one(c, datasets, id="demo"):
         return
     rng = random.Random(num("DEMO_RANDOM_SEED", 42))
     n = num("DEMO_BOOKING_COUNT", 1000)

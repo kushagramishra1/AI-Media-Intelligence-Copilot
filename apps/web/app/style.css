@@ -121,13 +121,17 @@ aside {
   display: flex;
   align-items: center;
   gap: 0.85em;
-  font-size: clamp(18px, 1.45vw, 23px);
+  font-size: clamp(16px, 1.24vw, 20px);
   letter-spacing: -0.04em;
   line-height: 1.27;
   font-weight: 780;
   margin: 0 0 1.55em 0.5em;
 }
+.word span {
+  text-wrap: balance;
+}
 .word i {
+  flex-shrink: 0;
   display: flex;
   gap: 0.24em;
   align-items: end;
@@ -852,6 +856,11 @@ input[type="number"] {
   max-width: 520px;
   margin: 10vh auto;
 }
+.cloud-gate { width: min(92vw, 520px); padding: clamp(20px, 5vw, 36px); }
+.cloud-gate small { color: #006e65; font-weight: 700; letter-spacing: .09em; }
+.cloud-gate form { display:grid; gap: 12px; }
+.setup-row { display:flex; justify-content:space-between; gap:12px; padding:12px 0; border-bottom:1px solid #dae5e4; }
+.setup-row b { color:#685121; }
 summary {
   cursor: pointer;
   font-weight: 620;

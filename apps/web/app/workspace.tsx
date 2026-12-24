@@ -1,5 +1,8 @@
 "use client";
+import { PRODUCT_NAME } from "./brand";
 import { useEffect, useState } from "react";
+import { CloudGate } from "./cloud";
+import { cloud } from "./supabase";
 import {
   QueryClient,
   QueryClientProvider,
@@ -105,7 +108,13 @@ export function Run({ name = "Complete analysis" }: { name?: string }) {
     </button>
   );
 }
-export default function Workspace({ initial }: { initial: string }) {
+export default function Workspace({
+  initial,
+  readiness,
+}: {
+  initial: string;
+  readiness: Record<string, boolean> | null;
+}) {
   const [client] = useState(
     () =>
       new QueryClient({
@@ -120,7 +129,17 @@ export default function Workspace({ initial }: { initial: string }) {
   );
   return (
     <QueryClientProvider client={client}>
-      <Bootstrap initial={initial} />
+      {cloud ? (
+        <CloudGate
+          initial={initial}
+          readiness={readiness}
+          render={(user, logout) => (
+            <Shell initial={initial} user={user} logout={logout} />
+          )}
+        />
+      ) : (
+        <Bootstrap initial={initial} />
+      )}
     </QueryClientProvider>
   );
 }
@@ -134,7 +153,11 @@ function Bootstrap({ initial }: { initial: string }) {
       try {
         return await api("session");
       } catch {
-        if ((await api("health")).demo) {
+        if (
+          process.env.LOCAL_DEMO_LOGIN === "true" &&
+          ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) &&
+          (await api("health")).demo
+        ) {
           await api("login", {});
           return api("session");
         }
@@ -146,7 +169,7 @@ function Bootstrap({ initial }: { initial: string }) {
   if (!q.data || signed)
     return (
       <section className="login">
-        <h1>Media Intelligence Suite</h1>
+        <h1>{PRODUCT_NAME}</h1>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -204,7 +227,7 @@ function Shell({
   const liveId =
     latest && ["queued", "running"].includes(latest.status) ? latest.id : "";
   useEffect(() => {
-    if (!liveId || !window.EventSource) return;
+    if (cloud || !liveId || !window.EventSource) return;
     const stream = new EventSource("/api/runs/" + liveId + "/events");
     stream.onmessage = () =>
       qc.invalidateQueries({ queryKey: ["runs", user.scope] });
@@ -309,9 +332,7 @@ function Shell({
             <b />
             <b />
           </i>
-          Media Intelligence
-          <br />
-          Suite
+          <span>{PRODUCT_NAME}</span>
         </div>
         <nav>
           {Object.keys(pages).slice(0, 4).map(nav)}

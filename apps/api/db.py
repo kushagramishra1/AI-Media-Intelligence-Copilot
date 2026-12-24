@@ -1,5 +1,6 @@
 import os, time, uuid
 from pathlib import Path
+from functools import lru_cache
 from dotenv import load_dotenv
 from sqlalchemy import (
     MetaData,
@@ -19,7 +20,18 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 root = Path(__file__).resolve().parents[2]
-load_dotenv(root / ".env")
+if not any(
+    os.getenv(k)
+    for k in (
+        "VERCEL",
+        "VERCEL_ENV",
+        "SUITE_SERVERLESS",
+        "DATABASE_URL",
+        "POSTGRES_URL",
+        "SUPABASE_URL",
+    )
+):
+    load_dotenv(root / ".env")
 env = os.getenv
 
 
@@ -31,7 +43,20 @@ def num(k, d):
     return int(env(k, str(d)))
 
 
-demo = yes("DEMO_MODE", "true")
+serverless = bool(env("VERCEL") or env("VERCEL_ENV") or env("SUITE_SERVERLESS"))
+testing = bool(env("TEST_DB")) and not serverless
+database_url = env("DATABASE_URL") or env("POSTGRES_URL")
+secret = env("SESSION_SECRET", "")
+# A clean source checkout must be importable during framework discovery, before
+# Vercel injects runtime variables. Never fall back to local authentication there.
+hosted = not testing and bool(
+    serverless or database_url or env("SUPABASE_URL") or len(secret) < 32
+)
+demo = (
+    not hosted
+    and yes("DEMO_MODE")
+    and env("APP_ENV", "development").lower().strip() == "development"
+)
 ist = ZoneInfo(env("APP_TIMEZONE", "Asia/Kolkata"))
 
 
@@ -47,26 +72,74 @@ def stamp(t):
     return datetime.fromtimestamp(t, ist).strftime("%d %b %Y %H:%M:%S IST")
 
 
-secret = env("SESSION_SECRET", "")
-if len(secret) < 32 or (env("APP_ENV") == "production" and demo):
-    raise RuntimeError("Check environment and secret settings")
-url = env("TEST_DB") or URL.create(
-    "postgresql+psycopg",
-    env("POSTGRES_USER", "media_admin"),
-    env("POSTGRES_PASSWORD"),
-    host=env("POSTGRES_HOST", "localhost"),
-    port=num("POSTGRES_PORT", 5432),
-    database=env("POSTGRES_DB", "media_intelligence"),
-)
-engine = create_engine(
-    url,
-    pool_pre_ping=True,
-    **(
-        {"pool_size": 12}
-        if not isinstance(url, str)
-        else {"connect_args": {"timeout": 30}}
-    ),
-)
+def cloud_engine(value):
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.pool import NullPool
+    from sqlalchemy import event
+
+    url = make_url(value)
+    if url.get_backend_name() not in ("postgres", "postgresql") or not all(
+        [url.host, url.database, url.username, url.password]
+    ):
+        raise ValueError("Incomplete PostgreSQL connection settings")
+    sslmode = url.query.get("sslmode", "require")
+    if sslmode not in ("require", "verify-ca", "verify-full"):
+        raise ValueError("Database TLS is required")
+    db = create_engine(
+        url.set(drivername="postgresql+psycopg", query={"sslmode": sslmode}),
+        poolclass=NullPool,
+        hide_parameters=True,
+        connect_args={"prepare_threshold": None, "connect_timeout": 8},
+    )
+
+    @event.listens_for(db, "begin")
+    def private_schema(conn):
+        conn.exec_driver_sql("SET LOCAL search_path TO media_suite, pg_catalog")
+
+    return db
+
+
+class HostedDatabase:
+    """Delay URL parsing and driver setup until a database route is used."""
+
+    @property
+    def db(self):
+        return runtime_engine()
+
+    def begin(self):
+        return self.db.begin()
+
+    def connect(self):
+        return self.db.connect()
+
+
+@lru_cache(maxsize=1)
+def runtime_engine():
+    return cloud_engine(database_url)
+
+
+if hosted:
+    engine = HostedDatabase() if database_url else None
+elif testing:
+    engine = create_engine(
+        env("TEST_DB"),
+        connect_args={"timeout": 30} if env("TEST_DB").startswith("sqlite") else {},
+    )
+else:
+    engine = create_engine(
+        URL.create(
+            "postgresql+psycopg",
+            env("POSTGRES_USER", "media_admin"),
+            env("POSTGRES_PASSWORD"),
+            host=env("POSTGRES_HOST", "localhost"),
+            port=num("POSTGRES_PORT", 5432),
+            database=env("POSTGRES_DB", "media_intelligence"),
+            query={"sslmode": env("POSTGRES_SSLMODE") or "prefer"},
+        ),
+        pool_pre_ping=True,
+        pool_size=12,
+    )
+
 meta = MetaData()
 
 
@@ -133,6 +206,11 @@ usage = table(
     "id provider model created:t tokens:i latency:i status scope",
     False,
 )
+checkpoints = table(
+    "agent_checkpoints",
+    "id run workspace node status inputs:j output retries:i started:t finished:t lease:t token error",
+)
+profiles = table("auth_profiles", "id actor email", False)
 cache = table("validated_cache", "id created:t payload:j")
 
 
@@ -187,13 +265,24 @@ def log(c, s, a, action, target="", old="", new=""):
 
 
 def config(c, s):
+    provider = env("AI_PROVIDER", "groq" if hosted else "ollama").lower()
+    if (
+        hosted
+        and provider == "groq"
+        and not (s == "demo" and yes("CLOUD_AI_ENABLED") and env("GROQ_API_KEY"))
+    ):
+        provider = "guided"
+    if provider not in ("guided", "groq", "ollama") or (
+        hosted and provider == "ollama"
+    ):
+        provider = "guided"
     return {
         **dict(
             timing=num("TIMING_TOLERANCE_MINUTES", 2),
             duration=num("DURATION_TOLERANCE_SECONDS", 0),
             band=4,
             version=1,
-            provider="guided" if env("AI_PROVIDER") == "guided" else "ollama",
+            provider=provider,
             notify=True,
             model=env("OLLAMA_MODEL", "qwen3:4b"),
         ),

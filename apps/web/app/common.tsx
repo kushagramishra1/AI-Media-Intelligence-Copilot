@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, createContext, useContext } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X, ArrowRight, ChevronRight } from "lucide-react";
+import { authorization, cloud } from "./supabase";
 import type { paths } from "./schema";
 export type ApiPath = keyof paths;
 export type Obj = Record<string, any>;
@@ -15,6 +16,7 @@ export async function api(path: string, data?: any, signal?: AbortSignal) {
   const res = await fetch("/api/" + path, {
     method: data === undefined ? "GET" : "POST",
     headers: {
+      ...(await authorization()),
       "x-csrf": csrf,
       "x-suite": "local",
       ...(data instanceof FormData
@@ -28,6 +30,32 @@ export async function api(path: string, data?: any, signal?: AbortSignal) {
   if (!res.ok) throw new Error(x.detail || "Request failed");
   if (x?.csrf) csrf = x.csrf;
   return x;
+}
+export async function downloadProtected(
+  event: React.MouseEvent<HTMLAnchorElement>,
+) {
+  if (!cloud) return;
+  event.preventDefault();
+  const href = event.currentTarget.getAttribute("href") || "";
+  if (!href.startsWith("/api/")) return;
+  try {
+    const response = await fetch(href, {
+      headers: { ...(await authorization()), "x-suite": "local" },
+    });
+    if (!response.ok) throw Error();
+    if (href.startsWith("/api/downloads/")) {
+      const { url } = await response.json();
+      location.assign(url);
+    } else {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = href.split("/").slice(-2).join(".");
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    }
+  } catch {
+    window.alert("Download unavailable. Check your access and try again.");
+  }
 }
 export function useData(path: string, poll = false) {
   const { user } = useApp();

@@ -8,7 +8,7 @@ function Invoke-SuiteStep {
 }
 if (!(Test-Path .venv/Scripts/python.exe)) { Invoke-SuiteStep python @('-m','venv','.venv') }
 $python = (Resolve-Path .venv/Scripts/python.exe).Path
-if (!(Test-Path .venv/Lib/site-packages/langgraph)) {Invoke-SuiteStep $python @('-m','pip','install','-r','requirements.txt')}
+if (!(Test-Path .venv/Lib/site-packages/langgraph)) {Invoke-SuiteStep $python @('-m','pip','install','-r','requirements-dev.txt')}
 Invoke-SuiteStep $python @('scripts/configure.py','--native')
 if (!(Test-Path apps/web/node_modules/next/package.json)) {Invoke-SuiteStep npm.cmd @('--prefix','apps/web','ci','--no-audit')}
 Invoke-SuiteStep $python @('scripts/postgres.py')
