@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+python -m pytest -qs
+cd apps/web
+npm run build
+cd ../..
+python scripts/browser.py
