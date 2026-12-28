@@ -49,8 +49,17 @@ database_url = env("DATABASE_URL") or env("POSTGRES_URL")
 secret = env("SESSION_SECRET", "")
 # A clean source checkout must be importable during framework discovery, before
 # Vercel injects runtime variables. Never fall back to local authentication there.
+local_demo = (
+    yes("SUITE_LOCAL_DEMO")
+    and yes("DEMO_MODE")
+    and env("APP_ENV") == "development"
+    and env("POSTGRES_HOST") == "127.0.0.1"
+    and not serverless
+)
 hosted = not testing and bool(
-    serverless or database_url or env("SUPABASE_URL") or len(secret) < 32
+    serverless
+    or (not local_demo and (database_url or env("SUPABASE_URL")))
+    or len(secret) < 32
 )
 demo = (
     not hosted

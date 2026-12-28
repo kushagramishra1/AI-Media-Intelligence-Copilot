@@ -24,25 +24,36 @@ def answer(c, u, end, question, context):
     brand = context.get("brand", "")
     prime = context.get("prime", True)
     bid = re.search(r"\bb-\d+", q)
-    if re.search("reach|rating|roi|audience", q):
+    if re.search(r"\b(reach|ratings?|roi|audience|unique viewers?)\b", q):
         metric = "reach"
-    elif re.search("approve|resolve|delete|mark reviewed|assign", q):
+    elif re.search(r"\b(approve|resolve|delete|mark reviewed|assign)\b", q):
         metric = "action"
-    elif re.search("report|complete analysis|reconcile bookings", q):
+    elif re.match(
+        r"^\s*(?:(?:can|could|would) you )?(?:please )?"
+        r"(?:(?:run|start|perform) (?:a |the )?(?:complete |full )?analysis"
+        r"|complete analysis|reconcile bookings|(?:analyse|analyze) [^?]* and (?:draft|generate|create) "
+        r"(?:a |the )?(?:management )?report"
+        r"|(?:draft|generate|create|prepare|run) (?:a |the )?(?:management )?report)\b",
+        q,
+    ):
         metric = "run"
+    elif re.search(r"\breports?\b", q):
+        metric = "reports"
     elif bid:
         metric = "booking"
-    elif re.search("short|duration", q):
+    elif re.search(r"\b(short|shorter|shortened|duration)\b", q):
         metric = "short"
-    elif re.search("spike|market 04|20:15", q):
+    elif re.search(r"\b(spikes?|surges?|market 04|20:15)\b", q):
         metric = "spike"
-    elif re.search("device|high.priority", q):
+    elif re.search(r"\b(devices?|high[ -]priority)\b", q):
         metric = "device"
-    elif re.search("by day|daily|down by|each day", q):
+    elif re.search(r"\b(by[ -]day|daily|per day|each day)\b", q):
         metric = "daily"
-    elif re.search("compare|previous|changed", q):
+    elif re.search(r"\b(compare|previous|changed?|week[ -]over[ -]week)\b", q):
         metric = "compare"
-    elif re.search("brands?|prime.time|prime time|advertising|ad spots", q):
+    elif re.search(
+        r"\b(brands?|prime[ -]time|advertising|advertisers?|ad spots?|most ads)\b", q
+    ):
         metric = "brands"
         brand = ""
     else:
@@ -78,6 +89,12 @@ def answer(c, u, end, question, context):
             else "spotreview"
             if bid
             else "investigations",
+        )
+    if metric == "reports":
+        result.update(
+            text="Open Reports to see the latest drafts and approval status.",
+            source="Run history",
+            link="reports",
         )
     if metric == "run":
         if u.role not in ("Analyst", "Admin"):

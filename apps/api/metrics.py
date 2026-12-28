@@ -312,9 +312,14 @@ def detect(data, end, band, truth=None):
                 )
             )
     if training:
+        # Continuous readings can fall between the discrete levels seen in
+        # history. Smooth by a fraction of one MAD to avoid isolating these
+        # normal intermediate readings. Use historical data only.
+        rng = np.random.default_rng(42)
+        baseline = np.asarray(training) + rng.normal(0, 0.25, len(training))
         model = IsolationForest(
             n_estimators=64, random_state=42, contamination="auto"
-        ).fit(np.array(training).reshape(-1, 1))
+        ).fit(baseline.reshape(-1, 1))
         scores = -model.score_samples(np.array(features).reshape(-1, 1))
         for a in alerts:
             a["score"] = (
@@ -331,11 +336,27 @@ def detect(data, end, band, truth=None):
     )
     evaluation = {}
     if truth and training:
-        actual = [truth.get(p[0], 0) for p in points]
+        labeled = [i for i, p in enumerate(points) if p[0] in truth]
+        actual = [truth[points[i][0]] for i in labeled]
+        if not labeled:
+            return dict(
+                alerts=alerts, series=points, market=market, evaluation={}, warning=""
+            )
+        cutoff = np.quantile(-model.score_samples(baseline.reshape(-1, 1)), 0.995)
         detected = {a["time"] for a in alerts}
         for key, pred in [
-            ("rules", [int(p[0] in detected) for p in points]),
-            ("forest", (scores > 0.5).astype(int)),
+            ("rules", [int(points[i][0] in detected) for i in labeled]),
+            (
+                "forest",
+                [
+                    int(
+                        points[i][1] is not None
+                        and points[i][2] is not None
+                        and scores[i] > cutoff
+                    )
+                    for i in labeled
+                ],
+            ),
         ]:
             pr, re, f, _ = precision_recall_fscore_support(
                 actual, pred, average="binary", zero_division=0

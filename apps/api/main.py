@@ -13,7 +13,7 @@ from fastapi import (
 from fastapi.responses import StreamingResponse, JSONResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from pydantic import Field
+from pydantic import Field, SecretStr
 from .copilot import *
 from .seed import seed
 from . import cloud
@@ -124,6 +124,17 @@ def scope(c, u, end):
 
 def pwd(value, salt):
     return hashlib.pbkdf2_hmac("sha256", value.encode(), salt.encode(), 600000).hex()
+
+
+class IdLogin(BaseModel):
+    user_id: str = Field(max_length=64)
+    password: SecretStr = Field(min_length=1, max_length=4096)
+
+
+@app.post("/api/auth/id-login")
+def id_login(b: IdLogin, c=DB):
+    require(hosted)
+    return cloud.password_session(c, b.user_id, b.password.get_secret_value())
 
 
 class Login(BaseModel):
@@ -249,6 +260,10 @@ def allowed(c, u, d):
 
 @app.get("/api/session")
 def profile(u=U, c=DB):
+    query = select(datasets)
+    if not (demo and not hosted):
+        memberships = one(c, users, id=u.actor).memberships
+        query = query.where(datasets.c.workspace.in_(list(memberships)))
     return dict(
         actor=u.actor,
         role=u.role,
@@ -257,7 +272,7 @@ def profile(u=U, c=DB):
         demo=demo and not hosted,
         dataset=one(c, datasets, id=u.scope),
         settings=config(c, u.scope),
-        datasets=[d for d in rows(c, datasets) if allowed(c, u, d)],
+        datasets=[dict(d) for d in c.execute(query.order_by(datasets.c.created)).mappings()],
     )
 
 

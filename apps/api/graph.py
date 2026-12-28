@@ -56,7 +56,7 @@ def enqueue(c, s, actor, role, preset, end, trigger="Manual", key=None):
         simulation=rows(c, sims, scope=s),
         dataset=one(c, datasets, id=s).name,
         version=s,
-        model="MAD + Isolation Forest v1",
+        model="MAD + Isolation Forest v2",
     )
     for x in rows(c, jobs, scope=s):
         if (key and x["dedup"] == key) or (
@@ -319,6 +319,9 @@ def node(name):
         j = state["job"]
         s = j["scope"]
         key = j["id"] + name
+        # A serverless resume already loaded committed outputs for this run.
+        if name in state["outputs"]:
+            return dict(outputs={name: state["outputs"][name]})
         with engine.begin() as c:
             if not active(c, j):
                 raise InterruptedError()
@@ -406,7 +409,8 @@ def bounded(j):
     """Replay completed LangGraph nodes from SQL, execute one outstanding superstep."""
     s, key = j["scope"], j["id"]
     with engine.connect() as c:
-        done = {r["node"] for r in rows(c, tasks, scope=s, run=key)}
+        saved = {r["node"]: r["result"] for r in rows(c, tasks, scope=s, run=key)}
+        done = set(saved)
         account = one(c, users, id=j["actor"])
         workspace = one(c, datasets, id=s).workspace
     stages = [[N[0]], [N[1]], presets[j["preset"]], [N[5]], [N[6]], [N[7]]]
@@ -418,7 +422,7 @@ def bounded(j):
         ):
             raise PermissionError()
         output = build(j["preset"], stop).invoke(
-            dict(job=j, outputs={}), {"max_concurrency": 3}
+            dict(job=j, outputs=saved), {"max_concurrency": 3}
         )["outputs"]
         status = "queued"
         if N[7] in output:

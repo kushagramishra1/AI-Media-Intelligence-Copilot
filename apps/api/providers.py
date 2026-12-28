@@ -184,11 +184,12 @@ from sqlalchemy import func
 
 def generate(s, role, context, question="", facts=None, test=False):
     start = now()
-    deadline = start + num("AI_INTERACTION_DEADLINE_SECONDS", 20)
+    # Hosted requests include remote SQL policy, quota and usage transactions.
+    deadline = start + num("AI_INTERACTION_DEADLINE_SECONDS", 50 if hosted else 20)
     with engine.connect() as c:
         r = config(c, s)
     reply = Reply()
-    for p in ("groq", "ollama"):
+    for p in ("groq",) if hosted else ("groq", "ollama"):
         cloud = p == "groq"
         if (cloud and question) or not policy(s, p):
             continue

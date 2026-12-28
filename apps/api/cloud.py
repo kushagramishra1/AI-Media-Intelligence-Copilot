@@ -37,6 +37,102 @@ def limit(actor, method, connection):
         put(c, service, id=key, value={"minute": minute, "count": count + 1})
 
 
+def password_session(c, user_id, password):
+    """Resolve an ID privately and delegate password verification to Supabase."""
+    from uuid import UUID
+
+    invalid = HTTPException(401, "Invalid credentials")
+    try:
+        ident = str(UUID(user_id.strip().removeprefix("supabase:")))
+    except ValueError:
+        raise invalid
+    public = env("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY") or env(
+        "NEXT_PUBLIC_SUPABASE_ANON_KEY"
+    )
+    if not configured or not public:
+        raise HTTPException(503, "Sign-in unavailable")
+    profile = one(c, profiles, id=ident)
+    if not profile or not profile.email:
+        raise invalid
+    limit("signin:" + ident, "POST", c)
+    try:
+        response = httpx.post(
+            base + "/auth/v1/token?grant_type=password",
+            headers={"apikey": public},
+            json={"email": profile.email, "password": password},
+            timeout=15,
+        )
+        if response.status_code == 429:
+            raise HTTPException(429, "Try again later")
+        if 400 <= response.status_code < 500:
+            raise invalid
+        response.raise_for_status()
+        data = response.json()
+        if data["user"]["id"] != ident or not data["user"].get("email_confirmed_at"):
+            raise invalid
+        return {k: data[k] for k in ("access_token", "refresh_token")}
+    except (httpx.HTTPError, KeyError, TypeError, ValueError):
+        raise HTTPException(503, "Sign-in unavailable")
+
+
+def claim_invitation(c, user):
+    """Only a verified Supabase identity can consume an operator-created invite."""
+    from .db import service, lock, log
+
+    email = user.get("email", "").strip().lower()
+    if not email or not user.get("email_confirmed_at"):
+        return None
+    invite = "invite:demo:" + hashlib.sha256(email.encode()).hexdigest()
+    lock(c, "membership")
+    existing = one(c, profiles, id=user["id"])
+    if existing:
+        return existing
+    row = one(c, service, id=invite)
+    if not row or row.value.get("expires", 0) <= now():
+        return None
+    actor = "supabase:" + user["id"]
+    if one(c, users, id=actor) or not one(c, datasets, id="demo", workspace="demo"):
+        return None
+    c.execute(service.delete().filter_by(id=invite))
+    put(c, users, id=actor, memberships={"demo": "Admin"})
+    put(c, profiles, id=user["id"], actor=actor, email=email)
+    log(c, "demo", "Cloud operator", "Membership", actor, "", "Admin")
+    return one(c, profiles, id=user["id"])
+
+
+def first_workspace(c, user):
+    """Give a new verified identity access only to its own empty dataset."""
+    from .db import datetime, ist, lock, log
+
+    email = (user.get("email") or "").strip().lower()
+    if not email or not user.get("email_confirmed_at"):
+        return None
+    lock(c, "membership")
+    existing = one(c, profiles, id=user["id"])
+    if existing:
+        return existing
+    actor = "supabase:" + user["id"]
+    if one(c, users, id=actor):
+        return None
+    workspace = uid()
+    scope = uid()
+    c.execute(
+        datasets.insert().values(
+            id=scope,
+            workspace=workspace,
+            name="My workspace",
+            end_day=str(datetime.now(ist).date()),
+            created=now(),
+            counts={},
+            digest="",
+        )
+    )
+    c.execute(users.insert().values(id=actor, memberships={workspace: "Analyst"}))
+    c.execute(profiles.insert().values(id=user["id"], actor=actor, email=email))
+    log(c, scope, actor, "Workspace created", workspace, "", "Analyst")
+    return one(c, profiles, id=user["id"])
+
+
 def identity(req, c):
     token = req.headers.get("authorization", "")
     if not configured:
@@ -67,7 +163,11 @@ def identity(req, c):
         ).hexdigest()
     except (httpx.HTTPError, KeyError, ValueError, IndexError, TypeError):
         raise HTTPException(503, "Authentication unavailable")
-    profile = one(c, profiles, id=user["id"])
+    profile = (
+        one(c, profiles, id=user["id"])
+        or claim_invitation(c, user)
+        or first_workspace(c, user)
+    )
     account = profile and one(c, users, id=profile.actor)
     if not account or not account.memberships:
         raise HTTPException(403, "Workspace access pending")

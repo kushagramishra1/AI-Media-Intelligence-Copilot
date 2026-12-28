@@ -9,7 +9,12 @@ export async function GET(request: NextRequest) {
   const failed = NextResponse.redirect(
     new URL("/dashboard?invalid=1", request.url),
   );
-  if (!configured || !token_hash || (type !== "email" && type !== "recovery"))
+  const code = params.get("code");
+  if (
+    !configured ||
+    (!token_hash && !code) ||
+    (type !== "email" && type !== "recovery")
+  )
     return failed;
   const response = NextResponse.redirect(
     new URL(
@@ -28,6 +33,8 @@ export async function GET(request: NextRequest) {
       },
     },
   });
-  const { error } = await auth.auth.verifyOtp({ type, token_hash });
+  const { error } = token_hash
+    ? await auth.auth.verifyOtp({ type, token_hash })
+    : await auth.auth.exchangeCodeForSession(code!);
   return error ? failed : response;
 }
