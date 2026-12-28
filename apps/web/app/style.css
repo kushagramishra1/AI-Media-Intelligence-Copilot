@@ -2,18 +2,27 @@
   box-sizing: border-box;
 }
 :root {
-  --ink: #080f25;
-  --muted: #516078;
-  --border: #d6e0ea;
-  --teal: #00847b;
-  --gap: clamp(14px, 1.25vw, 22px);
-  --side: clamp(236px, 18.65vw, 296px);
+  --ink: #172033;
+  --muted: #526175;
+  --border: #e2e8f0;
+  --teal: #08796f;
+  --sidebar: #0f1b2d;
+  --active: #173c42;
+  --selected: #83e6d2;
+  --surface: #fff;
+  --canvas: #f6f8fb;
+  --ai: #6941bf;
+  --hover: #06685f;
+  --warn: #935900;
+  --error: #b91c1c;
+  --gap: 16px;
+  --side: 240px;
   font:
-    clamp(15px, 1.14vw, 18px)/1.42 "Inter Variable",
+    14px/1.5 "Inter Variable",
     Arial,
     sans-serif;
   color: var(--ink);
-  background: #f3f7fb;
+  background: var(--canvas);
 }
 body,
 h1,
@@ -35,7 +44,7 @@ textarea,
   letter-spacing: inherit;
   border: 1px solid #afbed1;
   border-radius: 11px;
-  background: white;
+  background: var(--surface);
   color: inherit;
   padding: 0.59em 0.95em;
   max-width: 100%;
@@ -98,23 +107,23 @@ a,
   font-size: 0.88rem;
 }
 .primary {
-  background: #007f76;
-  border-color: #007f76;
+  background: var(--teal);
+  border-color: var(--teal);
   color: white;
 }
 .primary:hover {
   background: #006e67;
 }
 aside {
-  background: #050e25;
+  background: var(--sidebar);
   color: white;
   position: fixed;
   inset: 0 auto 0 0;
   width: var(--side);
   display: flex;
   flex-direction: column;
-  padding: 0.8rem 0.54rem 1.3rem;
-  overflow: auto;
+  padding: 1rem 0.7rem 0.65rem;
+  overflow: hidden;
   z-index: 5;
 }
 .word {
@@ -125,7 +134,7 @@ aside {
   letter-spacing: -0.04em;
   line-height: 1.27;
   font-weight: 780;
-  margin: 0 0 1.55em 0.5em;
+  margin: 0 0 0.6em 0.5em;
 }
 .word span {
   text-wrap: balance;
@@ -156,17 +165,17 @@ aside button {
   justify-content: flex-start;
   position: relative;
   width: 100%;
-  font-size: clamp(16px, 1.3vw, 21px);
+  font-size: clamp(14px, 1vw, 16px);
   gap: 1.1em;
-  padding: 0.63em 1em;
+  padding: 0.55em 0.8em;
   font-weight: 530;
   margin: 1px 0;
   border-radius: 9px;
 }
 aside button:hover,
 aside .active {
-  background: #083038;
-  color: #49f3d3;
+  background: var(--active);
+  color: var(--selected);
 }
 .active:before {
   content: "";
@@ -180,25 +189,12 @@ aside .active {
 .active {
   font-weight: 750;
 }
-aside hr {
-  border: none;
-  border-top: 1px solid #778399;
-  margin: 1.25em 0.45em;
-}
-.ops {
-  font-size: 1rem;
-  color: #c4cfe0;
-}
-.ops svg:last-child {
-  margin-left: auto;
-  width: 1em;
-}
 footer {
-  margin-top: auto;
-  padding-top: 1em;
+  border-top: 1px solid #24314a;
+  padding-top: 0.35em;
 }
 .profile {
-  font-size: 1rem;
+  font-size: 14px;
   text-align: left;
   font-weight: 730;
   padding: 0.75em;
@@ -234,7 +230,7 @@ main {
 }
 .bar {
   height: 3.45rem;
-  background: white;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
   padding: 0 1.55rem;
   gap: 1.05rem;
@@ -336,20 +332,20 @@ h2,
 h3 {
   line-height: 1.2;
   letter-spacing: -0.042em;
-  font-weight: 800;
+  font-weight: 650;
 }
 h1 {
-  font-size: clamp(32px, 3vw, 48px);
+  font-size: clamp(24px, 2vw, 28px);
 }
 h2 {
-  font-size: 1.42rem;
+  font-size: 1.18rem;
   margin-bottom: 0.55em;
   display: flex;
   align-items: center;
   gap: 0.55em;
 }
 h3 {
-  font-size: 1.84rem;
+  font-size: 1.12rem;
   margin: 0.85em 0;
 }
 p {
@@ -366,9 +362,9 @@ small {
 }
 .card,
 section {
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 12px;
   box-shadow: 0 2px 4px #12284906;
   min-width: 0;
   padding: var(--gap);
@@ -425,17 +421,17 @@ section + section {
 .kpi strong,
 .donut strong,
 .measure strong {
-  font-size: clamp(28px, 2.62vw, 43px);
+  font-size: clamp(26px, 2vw, 32px);
   line-height: 1.3;
   color: var(--teal);
   letter-spacing: -0.045em;
-  font-weight: 810;
+  font-weight: 680;
 }
 .kpi:nth-child(4) strong {
-  color: #ef5050;
+  color: var(--ink);
 }
 .donut .orange {
-  color: #ed9200;
+  color: var(--warn);
 }
 .kpi svg {
   position: absolute;
@@ -486,7 +482,7 @@ section + section {
   margin: 0.5em 0 1em;
 }
 .composer {
-  background: white;
+  background: var(--surface);
   border: 1px solid #acbed2;
   border-radius: 14px;
   padding: 0.27em;
@@ -638,7 +634,7 @@ input[type="checkbox"] {
 }
 .diff td:last-child {
   color: #c01818;
-  font-weight: 800;
+  font-weight: 650;
 }
 .warning {
   border: 1px solid #ffd18a;
@@ -710,7 +706,7 @@ input[type="checkbox"] {
 }
 .advice {
   background: #e7eeff;
-  border-radius: 16px;
+  border-radius: 12px;
   padding: 1.15em;
   font-size: 1.16em;
   font-weight: 550;
@@ -817,7 +813,7 @@ input[type="checkbox"] {
   bottom: 0;
   width: min(710px, 100%);
   overflow: auto;
-  background: white;
+  background: var(--surface);
   box-shadow: -5px 0 40px #06132b30;
   z-index: 7;
   padding: 2rem;
@@ -856,11 +852,60 @@ input[type="number"] {
   max-width: 520px;
   margin: 10vh auto;
 }
-.cloud-gate { width: min(92vw, 520px); padding: clamp(20px, 5vw, 36px); }
-.cloud-gate small { color: #006e65; font-weight: 700; letter-spacing: .09em; }
-.cloud-gate form { display:grid; gap: 12px; }
-.setup-row { display:flex; justify-content:space-between; gap:12px; padding:12px 0; border-bottom:1px solid #dae5e4; }
-.setup-row b { color:#685121; }
+.cloud-gate {
+  width: min(92vw, 520px);
+  padding: clamp(20px, 5vw, 36px);
+}
+.cloud-gate small {
+  color: #006e65;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+}
+.cloud-gate form {
+  display: grid;
+  gap: 12px;
+}
+.login form {
+  grid-template-columns: minmax(0, 1fr);
+}
+.password-field {
+  position: relative;
+  min-width: 0;
+}
+.password-field input {
+  width: 100%;
+  min-width: 0;
+  padding-right: 6em;
+}
+.password-field button {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: 0;
+  min-height: 34px;
+  padding: 4px 8px;
+  color: #006e65;
+  font-size: 0.9rem;
+  gap: 0.35rem;
+}
+.cloud-gate [role="status"] {
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: #edf6f6;
+}
+.setup-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid #dae5e4;
+}
+.setup-row b {
+  color: #685121;
+}
 summary {
   cursor: pointer;
   font-weight: 620;
@@ -868,16 +913,6 @@ summary {
 }
 details {
   margin: 0.8em 0;
-}
-pre {
-  font-size: 0.8rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 45vh;
-  overflow: auto;
-  background: #eff5fa;
-  padding: 1em;
-  border-radius: 10px;
 }
 textarea {
   min-height: 6em;

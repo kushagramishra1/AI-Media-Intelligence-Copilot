@@ -9,6 +9,8 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
+import { member, label } from "./labels";
+import { focusDetail } from "./common";
 import { Header, Run } from "./workspace";
 import {
   Obj,
@@ -104,6 +106,7 @@ export function Spot() {
   function choose(k: string) {
     pick(k);
     selectId(k);
+    focusDetail(".evidence");
   }
   function draft() {
     return user.scope + "-note-" + x.id;
@@ -111,15 +114,18 @@ export function Spot() {
   return (
     <>
       <Header>
-        <button onClick={() => go("sources", { kind: "playouts" })}>
+        <button
+          disabled={!["Admin", "Analyst"].includes(user.role)}
+          onClick={() => go("sources", { kind: "playouts" })}
+        >
           <Upload />
-          Upload logs
+          Upload Data
         </button>
         <Run name="Reconciliation" />
       </Header>
       <Kpis
         items={[
-          ["Booked", b.booked, perDay(""), () => change("All bookings")],
+          ["Scheduled ads", b.booked, perDay(""), () => change("All bookings")],
           ["Matched", b.matched, perDay("Matched"), () => change("Matched")],
           ["Needs review", b.review, perDay("Review"), () => change("")],
           [
@@ -135,20 +141,34 @@ export function Spot() {
       ) : (
         <div className="grid split">
           <section>
-            <h2>Review queue</h2>
+            <div className="between">
+              <h2>Review queue ({items.length})</h2>
+              <button
+                className="plain link"
+                onClick={() => {
+                  search("");
+                  change("All bookings");
+                }}
+              >
+                Clear filters
+              </button>
+            </div>
             <div className="row filters">
               <select
                 aria-label="Issue"
                 value={issue}
                 onChange={(e) => change(e.target.value)}
               >
-                <option value="">All issues</option>
+                <option value="">Needs review</option>
                 {["All bookings", ...Object.keys(b.counts)].map((v) => (
-                  <option key={v}>{v}</option>
+                  <option value={v} key={v}>
+                    {label(v)}
+                  </option>
                 ))}
               </select>
               <input
-                placeholder="ID, status, date, campaign"
+                aria-label="Search ads by ID, brand, channel, status, date or campaign"
+                placeholder="Search ads"
                 value={text}
                 onChange={(e) => {
                   search(e.target.value);
@@ -208,7 +228,7 @@ export function Spot() {
                       (page * 5 + shown.length) +
                       " of " +
                       items.length
-                    : "No results"}
+                    : "No ads match your current filters"}
                 </small>
               )}
               <button
@@ -223,8 +243,8 @@ export function Spot() {
             </div>
           </section>
           {x && (
-            <section className="evidence">
-              <h2>Booking {x.id}</h2>
+            <section className="evidence" tabIndex={-1}>
+              <h2>Scheduled ad {x.id}</h2>
               <p>
                 {x.brand}　•　{x.channel}　{r && <Tag v={r.status} />}
               </p>
@@ -233,8 +253,8 @@ export function Spot() {
                   <thead>
                     <tr>
                       <th>Field</th>
-                      <th>Booked</th>
-                      <th>Recorded</th>
+                      <th>Scheduled</th>
+                      <th>Actual</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -267,14 +287,14 @@ export function Spot() {
                       ? Math.abs(diff) +
                         " seconds " +
                         (diff > 0 ? "shorter" : "longer") +
-                        " than booked"
+                        " than scheduled"
                       : x.issue}
                   </b>
                   <p>
                     {diff
                       ? "Check the approved creative length before resolving."
                       : x.issue === "Missing log"
-                        ? "Evidence is unavailable. Check the source feed before drawing conclusions."
+                        ? "Supporting details are unavailable. Check the source feed before drawing conclusions."
                         : "Verify transmission time, creative and candidate logs."}
                   </p>
                 </div>
@@ -304,12 +324,12 @@ export function Spot() {
                   disabled={user.role === "Viewer"}
                   onClick={() => open(x.id)}
                 >
-                  Open investigation
+                  Open issue
                 </button>
               </div>
               {r && (
                 <p>
-                  {r.owner} {r.note}
+                  {r.owner && member(r.owner, user.actor)} {r.note}
                 </p>
               )}
               {modal && (
@@ -402,6 +422,7 @@ export function Signal() {
   function select(x: Obj) {
     pick(x.id);
     selectId(x.id);
+    focusDetail(".incident");
   }
   const flags = g.flags.filter(
     (x: Obj) => modal !== "High priority" || x.severity === "High",
@@ -414,13 +435,17 @@ export function Signal() {
     <>
       <Header>
         {g.markets.length > 1 && (
-          <select onChange={(e) => choose(e.target.value)}>
+          <select aria-label="Market" onChange={(e) => choose(e.target.value)}>
             {g.markets.map((k: string) => (
               <option key={k}>{k}</option>
             ))}
           </select>
         )}
-        <select value={zoom} onChange={(e) => scale(e.target.value)}>
+        <select
+          aria-label="Time range"
+          value={zoom}
+          onChange={(e) => scale(e.target.value)}
+        >
           <option>Last 24 hours</option>
           <option>Incident context</option>
         </select>
@@ -465,10 +490,13 @@ export function Signal() {
         <div className="grid lower">
           <div>
             <section>
-              <h2>Incoming events per minute</h2>
+              <h2>Device activity · events per minute (IST)</h2>
               <Chart
                 height={270}
                 option={{
+                  description:
+                    "Expected and actual device events per minute in " +
+                    g.market,
                   grid: { left: 62, right: 16, top: 38, bottom: 58 },
                   legend: {
                     bottom: 2,
@@ -477,7 +505,11 @@ export function Signal() {
                   },
                   xAxis: {
                     type: "category",
-                    axisLabel: { interval: series.length > 400 ? 179 : 29 },
+                    axisLabel: {
+                      hideOverlap: true,
+                      fontSize: 12,
+                      interval: series.length > 400 ? 179 : 29,
+                    },
                     data: series.map((p: any[]) => p[0]),
                     boundaryGap: false,
                   },
@@ -547,7 +579,7 @@ export function Signal() {
             </section>
           </div>
           {a ? (
-            <section className="incident">
+            <section className="incident" tabIndex={-1}>
               <h2>
                 <TriangleAlert />
                 {a.issue}
@@ -586,10 +618,10 @@ export function Signal() {
                 onClick={() => open(a.id)}
               >
                 <Search />
-                Open investigation
+                Open issue
               </button>
               <details>
-                <summary>Method and evidence</summary>
+                <summary>Advanced Details</summary>
                 <p>
                   Same-minute historical median ± {user.settings.band} MAD.
                   Isolation Forest score is a ranking, not a probability.

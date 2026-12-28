@@ -2,6 +2,8 @@
 import { useEffect, useState, useRef } from "react";
 import {
   Download,
+  Upload,
+  ListChecks,
   Sparkle,
   Sparkles,
   CodeXml,
@@ -12,6 +14,7 @@ import {
   Clock,
   Database,
 } from "lucide-react";
+import { label, pages as titles } from "./labels";
 import { Header, Dates, Run } from "./workspace";
 import {
   api,
@@ -27,6 +30,7 @@ import {
   Tag,
   Trend,
   fmt,
+  dateTime,
   period,
   png,
   saveFile,
@@ -38,8 +42,7 @@ export function Dashboard() {
     q = useData("dashboard?end=" + end);
   if (!q.data) return <Loading q={q} />;
   const { ads: a, bookings: b, signal: g, cases: c } = q.data,
-    open = c.filter((x: Obj) => !["Resolved", "Approved"].includes(x.status)),
-    v = Object.values(a.days);
+    open = c.filter((x: Obj) => !["Resolved", "Approved"].includes(x.status));
   const health = g.devices
     ? ((g.healthy / g.devices) * 100).toFixed(1) + "%"
     : null;
@@ -47,11 +50,13 @@ export function Dashboard() {
     <>
       <Header>
         <Dates />
+        {["Admin", "Analyst"].includes(user.role) && (
+          <button onClick={() => go("sources")}>
+            <Upload />
+            Upload Data
+          </button>
+        )}
         <Run />
-        <button onClick={() => go("reports")}>
-          <Download />
-          Export report
-        </button>
       </Header>
       {!a.total && (
         <Jump
@@ -62,42 +67,88 @@ export function Dashboard() {
           }
         >
           {end !== user.dataset.end_day
-            ? "No logs in this period. Restore the dataset week."
-            : "Upload playout logs for this week."}
+            ? "No logs in this period. Restore the data set week."
+            : "Upload broadcast records for this week."}
         </Jump>
       )}
       <Kpis
         items={[
           [
-            "Ad spots",
-            a.total || null,
-            v,
+            "Total Ads Aired",
+            a.total ?? null,
+            [],
             () => go("analytics"),
-            "Playout logs · " + a.period,
+            "Broadcasts · " + period(end),
           ],
           [
-            "Booking match rate",
+            "Ad Delivery Match Rate",
             b.rate != null ? b.rate + "%" : null,
-            Object.values(b.counts || {}),
+            [],
             () => go("spotreview"),
-            b.matched + " of " + b.booked,
+            b.error
+              ? "No matching data"
+              : fmt(b.matched) + " of " + fmt(b.booked) + " scheduled ads",
           ],
           [
             "Healthy devices",
             health,
-            [g.high, g.flagged, g.healthy],
+            [],
             () => go("signalguard"),
-            g.healthy + " of " + g.devices + " · snapshot",
+            g.devices
+              ? fmt(g.healthy) + " of " + fmt(g.devices) + " reporting normally"
+              : "No device data",
           ],
           [
-            "Open investigations",
-            open.length,
-            [...open].reverse().map((_: any, i: number) => i + 1),
-            () => go("investigations"),
-            "All open cases",
+            "Ads Needing Review",
+            b.error ? null : b.review,
+            [],
+            () => go("spotreview"),
+            "Timing, duration or missing ads",
           ],
         ]}
       />
+      <section className="attention">
+        <h2>
+          <ListChecks />
+          Needs Attention
+        </h2>
+        {b.review > 0 && (
+          <Jump action={() => go("spotreview")}>
+            <span>{fmt(b.review)} scheduled ads need review</span>Review Ads
+          </Jump>
+        )}
+        {g.flagged > 0 && (
+          <Jump action={() => go("signalguard")}>
+            <span>
+              {fmt(g.flagged)} devices flagged · {fmt(g.high)} high priority
+            </span>
+            Check Data Quality
+          </Jump>
+        )}
+        {open.length > 0 && (
+          <Jump action={() => go("investigations")}>
+            <span>{open.length} open issues</span>View Issues
+          </Jump>
+        )}
+        {runs
+          .filter((r: Obj) => r.report === "Requested")
+          .slice(0, 1)
+          .map((r: Obj) => (
+            <Jump key={r.id} action={() => go("reports", { id: r.id })}>
+              <span>Report awaiting review · {dateTime(r.created)} IST</span>
+              Review Report
+            </Jump>
+          ))}
+        {g.error && <Jump action={() => go("sources")}>{g.error}</Jump>}
+        {!b.error &&
+          !g.error &&
+          b.review === 0 &&
+          g.flagged === 0 &&
+          !open.length &&
+          !runs.some((r: Obj) => r.report === "Requested") && (
+            <p>No outstanding items in the available data.</p>
+          )}
+      </section>
       <div className="grid wide">
         <section>
           <h2>
@@ -108,14 +159,27 @@ export function Dashboard() {
           <Trend a={a} />
         </section>
         <section>
-          <h2>Booking reconciliation</h2>
+          <h2>Ad Delivery</h2>
           {b.error ? (
             <Jump action={() => go("sources")}>{b.error}</Jump>
           ) : (
-            <div className="donut" onClick={() => go("spotreview")}>
+            <div
+              className="donut"
+              role="button"
+              tabIndex={0}
+              aria-label="Review ad delivery"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  go("spotreview");
+                }
+              }}
+              onClick={() => go("spotreview")}
+            >
               <Chart
                 height={260}
                 option={{
+                  description: "Scheduled ads matched and awaiting review",
                   tooltip: { trigger: "item" },
                   series: [
                     {
@@ -130,12 +194,12 @@ export function Dashboard() {
                     },
                   ],
                   title: {
-                    text: b.rate + "%",
+                    text: b.rate == null ? "—" : b.rate + "%",
                     left: "center",
                     top: "43%",
                     textStyle: {
                       fontSize: 32,
-                      fontWeight: 800,
+                      fontWeight: 650,
                       color: "#00877e",
                     },
                   },
@@ -153,10 +217,10 @@ export function Dashboard() {
       </div>
       <div className="grid lower">
         <section>
-          <h2>Recent investigations</h2>
+          <h2>Recent Issues</h2>
           <Table
             cols={{
-              id: "ID",
+              status: "Status",
               issue: "Issue",
               source: "Source",
               severity: "Priority",
@@ -167,20 +231,28 @@ export function Dashboard() {
         </section>
         <section className="mint">
           <h2>
-            <Sparkles /> AI Copilot
+            <Sparkles /> Ask AI
           </h2>
           <h3>What changed this week?</h3>
           <Composer
-            placeholder="Ask Copilot"
+            placeholder="Ask AI"
             submit={(question) => go("copilot", { question })}
           />
         </section>
       </div>
       {runs[0] && (
         <Jump action={() => panel("run" + runs[0].id)}>
-          Latest analysis · {runs[0].status}
+          Latest analysis · {dateTime(runs[0].created)} IST ·{" "}
+          {label(runs[0].status)}
         </Jump>
       )}
+      <div className="row">
+        <button onClick={() => go("agents")}>Analysis History</button>
+        <button onClick={() => go("reports")}>
+          <Download />
+          View Reports
+        </button>
+      </div>
     </>
   );
 }
@@ -283,9 +355,10 @@ export function Copilot() {
               <div className="response">
                 <Sparkle />
                 <div>
-                  {a.text}
+                  <strong>Answer</strong>
+                  <p>{a.text}</p>
                   <small>
-                    {a.mode} · {a.source} · {period(a.end)}
+                    {label(a.mode)} · {label(a.source)} · {period(a.end)}
                   </small>
                 </div>
               </div>
@@ -296,7 +369,8 @@ export function Copilot() {
                     id="bars"
                     height={Math.max(225, labels.length * 47 + 56)}
                     option={{
-                      grid: { left: 118, right: 17, bottom: 40, top: 12 },
+                      description: "Aired ads by brand",
+                      grid: { left: 104, right: 17, bottom: 40, top: 12 },
                       xAxis: {
                         type: "value",
                         splitNumber: 4,
@@ -308,9 +382,9 @@ export function Copilot() {
                         inverse: true,
                         data: labels,
                         axisLabel: {
-                          fontSize: 17,
+                          fontSize: 13,
                           fontWeight: 600,
-                          width: 110,
+                          width: 94,
                           overflow: "truncate",
                         },
                       },
@@ -321,8 +395,8 @@ export function Copilot() {
                           label: {
                             show: true,
                             position: "insideRight",
-                            fontSize: 18,
-                            fontWeight: 800,
+                            fontSize: 13,
+                            fontWeight: 650,
                             color: "white",
                             formatter: (x: Obj) => fmt(x.value),
                           },
@@ -338,9 +412,9 @@ export function Copilot() {
                     }}
                   />
                   <div className="row">
-                    <button onClick={() => show("View query")}>
+                    <button onClick={() => show("How this was calculated")}>
                       <CodeXml />
-                      View query
+                      How this was calculated
                     </button>
                     <button
                       onClick={() => png("bars", brand + " · " + period(a.end))}
@@ -348,30 +422,46 @@ export function Copilot() {
                       <Download />
                       Export chart
                     </button>
-                    <button onClick={open}>Source rows</button>
+                    <button onClick={open}>View records</button>
                   </div>
                 </div>
               )}
               {!labels.length && a.link && (
-                <Jump action={open}>Open {a.link}</Jump>
+                <Jump action={open}>
+                  Open{" "}
+                  {(
+                    titles[a.link as keyof typeof titles] || label(a.link)
+                  ).toLowerCase()}
+                </Jump>
               )}
               {a.refs?.length > 0 && (
                 <details>
-                  <summary>Evidence ({a.refs.length})</summary>
-                  {a.refs.map((id: string) => (
+                  <summary>Supporting Details ({a.refs.length})</summary>
+                  {a.refs.map((id: string, i: number) => (
                     <button key={id} onClick={() => go(a.link, { id })}>
-                      {id}
+                      Record {i + 1} · {label(id)}
                     </button>
                   ))}
                 </details>
               )}
             </>
           ) : (
-            <p>
-              Choose a question to begin. Guided offline supports advertising,
-              bookings and signal checks.
+            <div className="welcome">
+              <h2>What would you like to know?</h2>
+              <p>
+                Ask questions about advertising, broadcast activity and data
+                quality.
+              </p>
+            </div>
+          )}
+          {(/guided/i.test(a?.mode || "") ||
+            (!a && user.settings.provider === "guided")) && (
+            <p className="guided">
+              Guided answers are available. Choose a suggested question to
+              explore your data.
             </p>
           )}
+          {busy && <p role="status">Checking your data…</p>}
           {busy ? (
             <button
               onClick={() => {
@@ -405,7 +495,7 @@ export function Copilot() {
           </div>
           <div className="detail">
             <Database />
-            Source <span>{a?.source || "—"}</span>
+            Source <span>{label(a?.source)}</span>
           </div>
           {details && <small>Compared with {details.prior}</small>}
         </section>
@@ -420,10 +510,12 @@ export function Copilot() {
               : [first]),
             "Show ads shorter than booked.",
             "Show high-priority device alerts.",
-            "Run complete analysis",
+            ...(["Admin", "Analyst"].includes(user.role)
+              ? ["Run complete analysis"]
+              : []),
           ].map((x) => (
             <Jump key={x} action={() => ask(x)}>
-              {x}
+              {x === "Run complete analysis" ? "Run Analysis" : x}
             </Jump>
           ))}
           {last && (
@@ -454,17 +546,21 @@ export function Copilot() {
           ) : (
             <>
               <p>
-                Count observed playout records per brand. Percentage change uses
-                the prior seven days, rounded to the nearest percent.
+                Count aired ads per brand. Percentage change uses the prior
+                seven days, rounded to the nearest percent.
               </p>
+              <details>
+                <summary>Calculation details</summary>
+                <code className="calculation">{details.query}</code>
+                <small>Query reference · {a.query_id}</small>
+              </details>
               <Data
                 v={{
-                  query: a.query_id,
-                  version: user.scope,
-                  sql: details.query,
-                  bindings: details.bindings,
-                  days: details.days,
-                  previous: details.previous.days,
+                  Source: a.source,
+                  Period: period(a.end),
+                  "Time slot": a.prime ? "7–11 pm, IST" : "All day",
+                  "Daily totals": details.days,
+                  "Previous week": details.previous.days,
                 }}
               />
             </>
@@ -489,6 +585,7 @@ export function Analytics() {
           {["brand", "channel", "market", "genre"].map((k) => (
             <select
               key={k}
+              aria-label={"Filter by " + k}
               value={f[k] || ""}
               onChange={(e) => change({ ...f, [k]: e.target.value })}
             >
@@ -506,10 +603,11 @@ export function Analytics() {
             />{" "}
             Prime time
           </label>
+          <button onClick={() => change({})}>Clear filters</button>
         </div>
         {a ? (
           <>
-            <h2>{fmt(a.total)} observed spots</h2>
+            <h2>{fmt(a.total)} ads aired</h2>
             <Trend a={a} />
             <div className="row">
               <button onClick={() => png("trend", brand + " · " + period(end))}>
@@ -531,13 +629,13 @@ export function Analytics() {
               </button>
             </div>
             <Table
-              cols={{ day: "Date", count: "Spots" }}
+              cols={{ day: "Date", count: "Ads aired" }}
               items={Object.entries(a.days).map(([day, count]) => ({
                 day,
                 count,
               }))}
             />
-            <h2>Source rows · first 200</h2>
+            <h2>Aired ads · first 200 records</h2>
             <Table
               cols={{
                 id: "Spot",

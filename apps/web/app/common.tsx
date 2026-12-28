@@ -2,7 +2,16 @@
 import { useEffect, useRef, useState, createContext, useContext } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X, ArrowRight, ChevronRight } from "lucide-react";
+import {
+  X,
+  ArrowRight,
+  ChevronRight,
+  Tv,
+  CircleCheck,
+  Radio,
+  ListChecks,
+} from "lucide-react";
+import { label as displayLabel } from "./labels";
 import { authorization, cloud } from "./supabase";
 import type { paths } from "./schema";
 export type ApiPath = keyof paths;
@@ -27,7 +36,13 @@ export async function api(path: string, data?: any, signal?: AbortSignal) {
     signal: signal || AbortSignal.timeout(60000),
   });
   const x = await res.json();
-  if (!res.ok) throw new Error(x.detail || "Request failed");
+  if (!res.ok)
+    throw new Error(
+      typeof x.detail === "string" &&
+        !/traceback|exception|postgres(ql)?:|stack trace/i.test(x.detail)
+        ? x.detail
+        : "The request failed. Check the details and try again.",
+    );
   if (x?.csrf) csrf = x.csrf;
   return x;
 }
@@ -92,19 +107,68 @@ export function Panel({
     </Dialog.Root>
   );
 }
-export function Data({ v }: { v: any }) {
-  return <pre>{JSON.stringify(v, null, 2)}</pre>;
+export function Data({ v }: { v: unknown }) {
+  if (v == null || v === "") return <>—</>;
+  if (typeof v !== "object")
+    return (
+      <>
+        {typeof v === "boolean"
+          ? v
+            ? "Yes"
+            : "No"
+          : typeof v === "number"
+            ? fmt(v)
+            : displayLabel(v)}
+      </>
+    );
+  const entries = Object.entries(v).filter(
+    ([key]) => !["scope", "batch"].includes(key),
+  );
+  if (!entries.length) return <>No details available</>;
+  return (
+    <dl className="facts">
+      {entries.map(([key, value]) => {
+        const name = Array.isArray(v)
+          ? "Item " + (Number(key) + 1)
+          : displayLabel(key);
+        return value && typeof value === "object" ? (
+          <div className="nested" key={key}>
+            <dt>
+              <details>
+                <summary>{name}</summary>
+                <Data v={value} />
+              </details>
+            </dt>
+            <dd />
+          </div>
+        ) : (
+          <div key={key}>
+            <dt>{name}</dt>
+            <dd>
+              <Data v={value} />
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
 }
 export function Loading({ q }: { q: any }) {
   return (
     <section>
       {q.error ? (
         <>
-          <p>{q.error.message}</p>
+          <p role="alert">
+            {q.error.message === "Failed to fetch"
+              ? "We couldn’t load your data. Check your connection and try again."
+              : q.error.message}
+          </p>
           <button onClick={() => q.refetch()}>Try again</button>
         </>
       ) : (
-        "Loading records…"
+        <div className="skeleton" role="status">
+          Loading records…
+        </div>
       )}
     </section>
   );
@@ -118,12 +182,14 @@ export function Tag({ v }: { v: string }) {
           ? "red"
           : /Medium|Missing|partial|Draft|Synthetic|Incomplete/.test(v)
             ? "amber"
-            : /Timing|Requested/.test(v)
+            : /Timing|Requested|running|queued|waiting_for_review/.test(v)
               ? "blue"
-              : "")
+              : /Waiting|Not run|cancel/i.test(v)
+                ? "neutral"
+                : "")
       }
     >
-      {v}
+      {displayLabel(v)}
     </span>
   );
 }
@@ -148,12 +214,21 @@ export function Table({
         ) * (sort.startsWith("-") ? -1 : 1),
     );
   return (
-    <div className="scroll">
+    <div className="scroll records">
       <table>
         <thead>
           <tr>
             {Object.entries(cols).map(([k, v]) => (
-              <th key={k}>
+              <th
+                key={k}
+                aria-sort={
+                  sort === k
+                    ? "ascending"
+                    : sort === "-" + k
+                      ? "descending"
+                      : "none"
+                }
+              >
                 <button
                   className="plain"
                   onClick={() => set(sort === k ? "-" + k : k)}
@@ -175,11 +250,13 @@ export function Table({
               onClick={() => click?.(x)}
             >
               {Object.keys(cols).map((k) => (
-                <td key={k}>
+                <td key={k} data-label={cols[k]}>
                   {["severity", "status", "priority"].includes(k) ? (
                     <Tag v={x[k] || "—"} />
                   ) : ["created", "updated"].includes(k) ? (
                     dateTime(x[k])
+                  ) : k === "source" ? (
+                    displayLabel(x[k])
                   ) : (
                     fmt(x[k])
                   )}
@@ -197,6 +274,7 @@ export function Kpis({ items }: { items: any[][] }) {
   return (
     <div className="kpis">
       {items.map(([label, v, series, action, title], i) => {
+        const Icon = [Tv, CircleCheck, Radio, ListChecks][i % 4];
         let values = (series || []).filter((n: any) => n != null).map(Number);
         let max = Math.max(...values),
           min = Math.min(...values);
@@ -222,19 +300,21 @@ export function Kpis({ items }: { items: any[][] }) {
             onClick={action}
           >
             <span>{label}</span>
+            {title && <Icon className="metric-icon" aria-hidden />}
             <strong
               style={{
                 color:
                   label === "Match rate"
                     ? "#00847b"
                     : ["Needs review", "Flagged"].includes(label)
-                      ? "#ee9300"
+                      ? "var(--warn)"
                       : undefined,
               }}
             >
               {fmt(v)}
             </strong>
-            {values.length > 1 && (
+            {title && <small>{title}</small>}
+            {!title && values.length > 1 && (
               <svg viewBox="0 0 100 46" preserveAspectRatio="none">
                 <defs>
                   <linearGradient x1="0" y1="0" x2="0" y2="1" id={"g" + i}>
@@ -318,9 +398,19 @@ export function saveFile(name: string, data: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-export function png(id: string, label: string) {
-  let el = document.querySelector("#" + id + " canvas") as HTMLCanvasElement;
-  if (!el) return;
+export async function png(id: string, label: string) {
+  const root = document.getElementById(id);
+  if (!root) return window.alert("No chart data to export.");
+  // ECharts is lazy-loaded. An early click must wait for the first render.
+  const deadline = performance.now() + 15000;
+  let el = root.querySelector("canvas");
+  while ((!el || !el.width || !el.height) && performance.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (!root.isConnected) return;
+    el = root.querySelector("canvas");
+  }
+  if (!el || !el.width || !el.height)
+    return window.alert("Chart unavailable. Reload the page and try again.");
   let c = document.createElement("canvas");
   c.width = el.width;
   c.height = el.height + 45;
@@ -342,11 +432,13 @@ export function Trend({ a }: { a: Obj }) {
     <Chart
       id="trend"
       option={{
+        description: "Ads aired each day this week and the previous week",
         grid: { left: 55, right: 20, top: 25, bottom: 64 },
         legend: { bottom: 4, left: 0, textStyle: { fontSize: 14 } },
         xAxis: {
           type: "category",
           boundaryGap: false,
+          axisLabel: { hideOverlap: true },
           data: days.map((d) =>
             new Date(d).toLocaleString("en-US", {
               month: "short",
@@ -395,7 +487,7 @@ export function Trend({ a }: { a: Obj }) {
       }}
     />
   ) : (
-    <p>No playout logs for this period.</p>
+    <p>No aired ads for this period.</p>
   );
 }
 export function Composer({
@@ -416,6 +508,7 @@ export function Composer({
       }}
     >
       <input
+        aria-label={placeholder}
         name="promptText"
         required
         maxLength={500}
@@ -440,4 +533,13 @@ export function Jump({
       <ChevronRight />
     </button>
   );
+}
+
+export function focusDetail(selector: string) {
+  if (!matchMedia("(max-width: 820px)").matches) return;
+  requestAnimationFrame(() => {
+    const detail = document.querySelector<HTMLElement>(selector);
+    detail?.focus({ preventScroll: true });
+    detail?.scrollIntoView({ block: "start" });
+  });
 }

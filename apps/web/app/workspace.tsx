@@ -1,7 +1,14 @@
 "use client";
+import {
+  descriptions,
+  accountName,
+  initials,
+  label,
+  pages as titles,
+} from "./labels";
 import { PRODUCT_NAME } from "./brand";
 import { useEffect, useState } from "react";
-import { CloudGate } from "./cloud";
+import { CloudGate, PasswordField } from "./cloud";
 import { cloud } from "./supabase";
 import {
   QueryClient,
@@ -21,7 +28,9 @@ import {
   Network,
   CalendarClock,
   ScrollText,
+  ChartColumn,
   ChevronDown,
+  PanelLeft,
   Bell,
   Menu,
   CalendarDays,
@@ -44,18 +53,18 @@ import { Dashboard, Copilot, Analytics } from "./media";
 import { Spot, Signal } from "./monitor";
 import { Operations, Report, Timeline } from "./operations";
 const pages: Obj = {
-  dashboard: ["Dashboard", House, Dashboard],
-  copilot: ["AI Copilot", Sparkles, Copilot],
-  spotreview: ["SpotReview", TvMinimalPlay, Spot],
-  signalguard: ["SignalGuard", ShieldCheck, Signal],
-  reports: ["Reports", FileText, Operations],
-  investigations: ["Investigations", Search, Operations],
-  sources: ["Data sources", Database, Operations],
-  agents: ["Agent Centre", Network, Operations],
-  workflows: ["Workflows", CalendarClock, Operations],
-  audit: ["Audit logs", ScrollText, Operations],
-  settings: ["Settings", Settings, Operations],
-  analytics: ["Media Analytics", Network, Analytics],
+  dashboard: [titles.dashboard, House, Dashboard],
+  copilot: [titles.copilot, Sparkles, Copilot],
+  spotreview: [titles.spotreview, TvMinimalPlay, Spot],
+  signalguard: [titles.signalguard, ShieldCheck, Signal],
+  reports: [titles.reports, FileText, Operations],
+  investigations: [titles.investigations, Search, Operations],
+  sources: [titles.sources, Database, Operations],
+  agents: [titles.agents, Network, Operations],
+  workflows: [titles.workflows, CalendarClock, Operations],
+  audit: [titles.audit, ScrollText, Operations],
+  settings: [titles.settings, Settings, Operations],
+  analytics: [titles.analytics, ChartColumn, Analytics],
 };
 export function Header({
   children,
@@ -67,7 +76,10 @@ export function Header({
   const { page } = useApp();
   return (
     <div className="head">
-      <h1>{title || pages[page][0]}</h1>
+      <div>
+        <h1>{title || pages[page][0]}</h1>
+        {descriptions[page] && <p>{descriptions[page]}</p>}
+      </div>
       <div className="row">{children}</div>
     </div>
   );
@@ -104,7 +116,7 @@ export function Run({ name = "Complete analysis" }: { name?: string }) {
       onClick={() => start(name)}
     >
       <Play />
-      Run {name.toLowerCase()}
+      {name === "Complete analysis" ? "Run Analysis" : "Run " + label(name)}
     </button>
   );
 }
@@ -187,7 +199,7 @@ function Bootstrap({ initial }: { initial: string }) {
           }}
         >
           <input name="actor" placeholder="Username" />
-          <input name="password" placeholder="Password" type="password" />
+          <PasswordField />
           <input name="scope" placeholder="Dataset ID" />
           <button className="primary">Sign in</button>
           {error}
@@ -206,13 +218,43 @@ function Shell({
   logout: () => void;
 }) {
   const [page, setPage] = useState(pages[initial] ? initial : "dashboard"),
+    [collapsed, collapse] = useState(false),
     [drawer, show] = useState(false),
-    [ops, toggle] = useState(["agents", "workflows", "audit"].includes(page)),
     [modal, panel] = useState(""),
     [end, when] = useState(user.dataset.end_day),
     [busy, wait] = useState(false),
     [message, toast] = useState(""),
     [params, param] = useState<Obj>({});
+  useEffect(() => {
+    try {
+      collapse(localStorage.getItem("compactNav") === "true");
+    } catch {}
+  }, []);
+  useEffect(() => {
+    document.title = pages[page][0] + " · " + PRODUCT_NAME;
+  }, [page]);
+  useEffect(() => {
+    if (!drawer) return;
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        show(false);
+        requestAnimationFrame(() =>
+          document.querySelector<HTMLButtonElement>(".menu")?.focus(),
+        );
+      }
+    };
+    document.querySelector<HTMLButtonElement>("aside .active")?.focus();
+    window.addEventListener("keydown", key);
+    const desktop = matchMedia("(min-width:1101px)");
+    const closeDrawer = () => {
+      if (desktop.matches) show(false);
+    };
+    desktop.addEventListener("change", closeDrawer);
+    return () => {
+      window.removeEventListener("keydown", key);
+      desktop.removeEventListener("change", closeDrawer);
+    };
+  }, [drawer]);
   const qc = useQueryClient();
   const jobs = useQuery({
     queryKey: ["runs", user.scope],
@@ -283,15 +325,20 @@ function Shell({
     }
   }
   function nav(key: string) {
+    if (key === "audit" && !["Admin", "Reviewer"].includes(user.role))
+      return null;
     let [title, Icon] = pages[key];
     return (
       <button
         key={key}
+        title={title}
+        aria-label={title}
+        aria-current={page === key ? "page" : undefined}
         className={page === key ? "active" : ""}
         onClick={() => go(key)}
       >
         <Icon />
-        {title}
+        <span>{title}</span>
       </button>
     );
   }
@@ -300,7 +347,8 @@ function Shell({
     post("runs", { id, end }).then((x) => x && panel("run" + x));
   }
   const active = runs.find((r: Obj) => r.id === modal.slice(3));
-  const brand = user.dataset.name;
+  const brand = label(user.dataset.name);
+  const name = accountName(user);
   const ctx = {
     page,
     user,
@@ -312,99 +360,146 @@ function Shell({
     busy,
     start,
     runs,
+    jobs,
     panel,
     toast,
     brand,
   };
   return (
     <context.Provider value={ctx}>
-      {drawer && (
-        <button
-          aria-label="Close menu"
-          className="shade"
-          onClick={() => show(false)}
-        />
-      )}
-      <aside className={drawer ? "visible" : ""}>
-        <div className="word">
-          <i>
-            <b />
-            <b />
-            <b />
-          </i>
-          <span>{PRODUCT_NAME}</span>
-        </div>
-        <nav>
-          {Object.keys(pages).slice(0, 4).map(nav)}
-          <hr />
-          {Object.keys(pages).slice(4, 7).map(nav)}
-          <button className="ops" onClick={() => toggle(!ops)}>
-            <Network />
-            Operations
-            <ChevronDown />
-          </button>
-          {ops && Object.keys(pages).slice(7, 10).map(nav)}
-        </nav>
-        <footer>
-          {nav("settings")}
-          <button className="profile" onClick={() => panel("profile")}>
-            <b>
-              {user.actor
-                .split(" ")
-                .map((s: string) => s[0])
-                .join("")}
-            </b>
-            <div>
-              {user.actor}
-              <small>{user.role}</small>
-            </div>
-          </button>
-        </footer>
-      </aside>
-      <main>
-        <div className="bar">
-          <button aria-label="Menu" className="menu" onClick={() => show(true)}>
-            <Menu />
-          </button>
-          <span>Workspace</span>
-          <span className="slash">/</span>
-          <b>{pages[page][0]}</b>
-          <button className="scope plain" onClick={() => go("sources")}>
-            {user.scope === "demo"
-              ? "Demo · 8 Dec 2026"
-              : user.scope.slice(0, 8)}{" "}
-            · {period(end)} ·{" "}
-            {user.scope === "demo" ? "All India" : "All markets"}
-          </button>
-          <button className="plain badge" onClick={() => go("sources")}>
-            <Tag v={brand} />
-          </button>
+      <div className={collapsed ? "compact shell" : "shell"}>
+        {drawer && (
           <button
-            className="plain bell"
-            aria-label="Notifications"
-            onClick={() => panel("notifications")}
-          >
-            <Bell />
-            {latest && user.settings.notify && <i />}
-          </button>
-        </div>
-        <article>
-          {end !== user.dataset.end_day && (
+            aria-label="Close menu"
+            className="shade"
+            onClick={() => show(false)}
+          />
+        )}
+        <aside className={drawer ? "visible" : ""}>
+          <div className="word">
+            <i>
+              <b />
+              <b />
+              <b />
+            </i>
+            <span>
+              AI Media <br />
+              Intelligence Copilot
+            </span>
+          </div>
+          <nav aria-label="Main navigation">
+            {Object.entries({
+              Workspace: ["dashboard", "copilot", "analytics"],
+              Monitoring: ["spotreview", "signalguard", "investigations"],
+              Operations: ["reports", "sources", "workflows"],
+              Management: ["agents", "audit", "settings"],
+            }).map(([group, keys]) => (
+              <div key={group}>
+                <div className="nav-heading">{group}</div>
+                {keys.map(nav)}
+              </div>
+            ))}
+          </nav>
+          <footer>
             <button
-              className="banner"
-              onClick={() => setEnd(user.dataset.end_day)}
+              className="profile"
+              title={name + " · " + user.role}
+              aria-label={"Account for " + name}
+              onClick={() => {
+                show(false);
+                panel("profile");
+              }}
             >
-              Return to latest available week · {period(user.dataset.end_day)}
+              <b aria-hidden>{initials(name)}</b>
+              <span>
+                <strong>{name}</strong>
+                <small>{user.role}</small>
+              </span>
             </button>
-          )}
-          {latest && ["running", "queued"].includes(latest.status) && (
-            <button className="banner" onClick={() => panel("run" + latest.id)}>
-              Analysis in progress · {latest.events.at(-1)?.node} →
+          </footer>
+        </aside>
+        <main inert={drawer}>
+          <div className="bar">
+            <button
+              aria-label="Menu"
+              className="menu"
+              onClick={() => show(true)}
+            >
+              <Menu />
             </button>
-          )}
-          <Screen key={page + user.scope + JSON.stringify(params)} />
-        </article>
-      </main>
+            <button
+              className="plain collapse"
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!collapsed}
+              onClick={() => {
+                collapse(!collapsed);
+                try {
+                  localStorage.setItem("compactNav", String(!collapsed));
+                } catch {}
+              }}
+            >
+              <PanelLeft />
+            </button>
+            <span>Workspace</span>
+            <span className="slash">/</span>
+            <b>{pages[page][0]}</b>
+            {busy && (
+              <small className="pending" role="status">
+                Working…
+              </small>
+            )}
+            {![
+              "dashboard",
+              "analytics",
+              "copilot",
+              "agents",
+              "reports",
+            ].includes(page) && (
+              <button className="scope plain" onClick={() => go("sources")}>
+                <CalendarDays size={15} />
+                {period(end)}
+              </button>
+            )}
+            <button className="plain badge" onClick={() => go("sources")}>
+              <Tag v={brand} />
+            </button>
+            <button
+              className="plain bell"
+              aria-label="Notifications"
+              onClick={() => panel("notifications")}
+            >
+              <Bell />
+              {latest && user.settings.notify && <i />}
+            </button>
+          </div>
+          <article>
+            {end !== user.dataset.end_day && (
+              <button
+                className="banner"
+                onClick={() => setEnd(user.dataset.end_day)}
+              >
+                Return to latest available week · {period(user.dataset.end_day)}
+              </button>
+            )}
+            {latest && ["running", "queued"].includes(latest.status) && (
+              <button
+                className="banner"
+                onClick={() => panel("run" + latest.id)}
+              >
+                Analysis in progress ·{" "}
+                {label(latest.events.at(-1)?.node || "queued")} →
+              </button>
+            )}
+            {jobs.isError && (
+              <div className="warning" role="alert">
+                Couldn’t load analysis history.{" "}
+                <button onClick={() => jobs.refetch()}>Try again</button>
+              </div>
+            )}
+            <Screen key={page + user.scope + JSON.stringify(params)} />
+          </article>
+        </main>
+      </div>
       {message && (
         <button className="toast" role="status" onClick={() => toast("")}>
           {message}
@@ -416,9 +511,35 @@ function Shell({
           title={user.demo ? "Demo identity" : "Account"}
           close={() => panel("")}
         >
-          <p>
-            {user.actor} · {user.role}
-          </p>
+          {cloud ? (
+            <div className="account-info">
+              <strong>{name}</strong>
+              {user.email && name !== user.email && <p>{user.email}</p>}{" "}
+              <p>{user.role}</p>
+              <details>
+                <summary>View login ID</summary>
+                <code>{user.actor.replace(/^supabase:/, "")}</code>
+                <button
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(
+                        user.actor.replace(/^supabase:/, ""),
+                      );
+                      toast("User ID copied");
+                    } catch {
+                      toast("Select the ID to copy it");
+                    }
+                  }}
+                >
+                  Copy ID
+                </button>
+              </details>
+            </div>
+          ) : (
+            <p>
+              {user.actor} · {user.role}
+            </p>
+          )}
           {user.demo ? (
             ["Admin", "Analyst", "Reviewer", "Viewer"].map((role) => (
               <button
@@ -451,7 +572,7 @@ function Shell({
                   key={r.id}
                   onClick={() => panel("run" + r.id)}
                 >
-                  {r.preset} · {r.status} · {dateTime(r.updated)}
+                  {label(r.preset)} · {label(r.status)} · {dateTime(r.updated)}
                 </button>
               ))
             : "Notifications are off."}
@@ -459,7 +580,7 @@ function Shell({
         </Panel>
       )}
       {modal.startsWith("run") && (
-        <Panel title="Analysis progress" close={() => panel("")}>
+        <Panel title="Analysis Progress" close={() => panel("")}>
           {active?.id === modal.slice(3) ? (
             <>
               <Timeline job={active} />
