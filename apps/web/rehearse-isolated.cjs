@@ -17,7 +17,8 @@ async function rehearse() {
     { encoding: "utf8" },
   ).trim();
   const guard = createServer();
-  guard.listen(8011, "127.0.0.1");
+  const port = process.argv.includes("--additional") ? 8012 : 8011;
+  guard.listen(port, "127.0.0.1");
   await once(guard, "listening");
   await new Promise((done) => guard.close(done));
   const dir = mkdtempSync(join(tmpdir(), "media-ui-"));
@@ -33,7 +34,7 @@ async function rehearse() {
   Object.assign(env, {
     TEST_DB: url,
     DATABASE_URL: url,
-    TEST_API: "http://127.0.0.1:8011",
+    TEST_API: "http://127.0.0.1:" + port,
     DEMO_MODE: "true",
     FORCE_GUIDED_OFFLINE: "true",
     SESSION_SECRET: randomBytes(32).toString("hex"),
@@ -60,7 +61,7 @@ async function rehearse() {
       "--host",
       "127.0.0.1",
       "--port",
-      "8011",
+      String(port),
       "--log-level",
       "error",
     );
@@ -79,13 +80,23 @@ async function rehearse() {
     }
     if (!ready || api.exitCode !== null)
       throw Error("Isolated demo API unavailable");
-    service("apps.worker.main");
-    const run = spawn(process.execPath, ["rehearse.cjs"], {
-      env,
-      cwd: __dirname,
-      stdio: "inherit",
-      windowsHide: true,
-    });
+    // Keep the queue paused for deterministic cancel and resume checks.
+    const paused = process.argv.includes("--additional");
+    if (!paused) service("apps.worker.main");
+    const run = spawn(
+      process.execPath,
+      ["rehearse.cjs", ...process.argv.slice(2)],
+      {
+        env,
+        cwd: __dirname,
+        stdio: paused ? ["inherit", "inherit", "inherit", "ipc"] : "inherit",
+        windowsHide: true,
+      },
+    );
+    if (paused)
+      run.once("message", (msg) => {
+        if (msg === "resume-worker") service("apps.worker.main");
+      });
     const [code] = await once(run, "exit");
     if (code !== 0) throw Error("Frontend rehearsal failed");
   } finally {

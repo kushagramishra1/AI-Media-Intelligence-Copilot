@@ -6,7 +6,7 @@ const url = process.env.SUITE_URL || "http://127.0.0.1:3000";
   const browser = await chromium.launch({ channel: "msedge", headless: true }),
     page = await browser.newPage({ viewport: { width: 1584, height: 992 } });
   if (
-    !/^http:\/\/127\.0\.0\.1:8011$/.test(process.env.TEST_API || "") ||
+    !/^http:\/\/127\.0\.0\.1:801[12]$/.test(process.env.TEST_API || "") ||
     !/^http:\/\/127\.0\.0\.1:\d+$/.test(url)
   ) {
     await browser.close();
@@ -81,6 +81,12 @@ const url = process.env.SUITE_URL || "http://127.0.0.1:3000";
     console.log("Layout", name, widths.length);
   }
   try {
+    if (process.argv.includes("--additional")) {
+      await require("./more-checks.cjs")({ page, click, open, text, url });
+      assert.deepEqual(errors, []);
+      console.log("Extended checks passed");
+      return;
+    }
     for (const [p, name, marker] of [
       ["dashboard", "Dashboard", "24,860"],
       ["copilot", "AI-Copilot", "1,240"],
@@ -214,13 +220,25 @@ const url = process.env.SUITE_URL || "http://127.0.0.1:3000";
       assert.ok(fs.statSync(await download.path()).size > 0);
       console.log("Downloaded", format);
     }
+    await click("Reopen");
+    await text("Download draft");
     await open("audit");
     await text("Approval");
     await page.getByLabel("Search activity").fill("impossible-filter");
     await text("No matching activity");
     await click("Clear");
+    await click("Next");
+    await click("Previous");
+    await page.getByLabel("Filter activity").selectOption("Reports & reviews");
+    await text("Approval");
+    await click("Clear");
     await page.locator(".activity-entry summary").first().click();
     await checkLayout("Activity");
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"], { origin: url });
+    await click("Copy event ID");
+    await text("Copied");
     await page.locator(".profile").click();
     await click("Admin");
     await page.locator(".profile").filter({ hasText: "Admin" }).waitFor();
@@ -307,7 +325,13 @@ const url = process.env.SUITE_URL || "http://127.0.0.1:3000";
     await page.waitForURL("**/dashboard");
     await text("24,860");
     await click("Notifications");
+    await page.locator('[role="dialog"] .jump').first().click();
+    await text("Analysis Progress");
     await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: /Latest analysis/ }).click();
+    await page.getByRole("dialog").locator(".snapshot summary").first().click();
+    await text("Reporting week");
+    await click("Close");
     await page.getByLabel("Week ending").fill("2026-11-30");
     await text("21,300");
     await page.getByRole("button", { name: /Return to latest/ }).click();

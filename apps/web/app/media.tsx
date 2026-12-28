@@ -268,6 +268,11 @@ export function Copilot() {
   const pending = useRef<AbortController | null>(null),
     started = useRef(false),
     current = useRef(end);
+  useEffect(() => () => pending.current?.abort(), []);
+  function cancelRequest() {
+    pending.current?.abort();
+    wait(false);
+  }
   async function ask(question: string) {
     pending.current?.abort();
     let ac = new AbortController();
@@ -339,6 +344,7 @@ export function Copilot() {
           <button
             className="primary"
             onClick={() => {
+              cancelRequest();
               set(undefined);
               chat(crypto.randomUUID());
               retry("");
@@ -463,14 +469,7 @@ export function Copilot() {
           )}
           {busy && <p role="status">Checking your data…</p>}
           {busy ? (
-            <button
-              onClick={() => {
-                pending.current?.abort();
-                wait(false);
-              }}
-            >
-              Cancel request
-            </button>
+            <button onClick={cancelRequest}>Cancel request</button>
           ) : (
             <Composer placeholder="Ask a follow-up…" submit={ask} />
           )}
@@ -535,6 +534,8 @@ export function Copilot() {
                 <Jump
                   key={x.id}
                   action={() => {
+                    cancelRequest();
+                    retry(x.question);
                     set(x);
                     chat(x.conversation);
                     show("");

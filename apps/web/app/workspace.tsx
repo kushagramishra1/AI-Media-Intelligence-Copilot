@@ -224,7 +224,11 @@ function Shell({
     [end, when] = useState(user.dataset.end_day),
     [busy, wait] = useState(false),
     [message, toast] = useState(""),
-    [params, param] = useState<Obj>({});
+    [params, param] = useState<Obj>(() =>
+      typeof window === "undefined"
+        ? {}
+        : Object.fromEntries(new URLSearchParams(window.location.search)),
+    );
   useEffect(() => {
     try {
       collapse(localStorage.getItem("compactNav") === "true");

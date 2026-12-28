@@ -45,23 +45,25 @@ export function Spot() {
     open = useCase(),
     q = useData("reconciliations?end=" + end);
   const [selected, pick] = useState(params.id || ""),
-    [page, move] = useState(Number(params.offset || 0)),
-    [issue, filter] = useState(params.issue || ""),
+    [offset, move] = useState(Number(params.offset || 0)),
+    [issue, filter] = useState(
+      params.issue ?? (params.id && !params.search ? "All bookings" : ""),
+    ),
     [text, search] = useState(params.search || ""),
     [modal, show] = useState(""),
     [ids, check] = useState<string[]>([]);
   useEffect(() => {
     const query = new URLSearchParams();
     if (selected) query.set("id", selected);
-    if (page) query.set("offset", String(page));
-    if (issue) query.set("issue", issue);
+    if (offset) query.set("offset", String(offset));
+    if (issue || selected) query.set("issue", issue);
     if (text) query.set("search", text);
     history.replaceState(
       {},
       "",
       location.pathname + (query.size ? "?" + query : ""),
     );
-  }, [selected, page, issue, text]);
+  }, [selected, offset, issue, text]);
   const b = q.data;
   if (!b) return <Loading q={q} />;
   const items = b.items.filter(
@@ -81,8 +83,18 @@ export function Spot() {
         .toLowerCase()
         .includes(text.toLowerCase()),
   );
+  const selectedIndex = selected
+    ? items.findIndex((item: Obj) => item.id === selected)
+    : -1;
+  const page =
+    selectedIndex >= 0
+      ? Math.floor(selectedIndex / 5)
+      : Math.min(
+          Math.max(0, Math.ceil(items.length / 5) - 1),
+          Number.isInteger(offset) && offset > 0 ? offset : 0,
+        );
   const shown = items.slice(page * 5, page * 5 + 5),
-    x = items.find((x: Obj) => x.id === selected) || shown[0],
+    x = selected ? items[selectedIndex] : shown[0],
     p = x?.observed,
     r = b.decisions[x?.id],
     s = user.settings;
@@ -99,17 +111,22 @@ export function Spot() {
           ).length,
       );
   function change(v: string) {
+    check([]);
     filter(v);
     move(0);
     pick("");
   }
   function choose(k: string) {
     pick(k);
-    selectId(k);
+    move(page);
     focusDetail(".evidence");
   }
   function draft() {
-    return user.scope + "-note-" + x.id;
+    return (
+      user.scope +
+      "-note-" +
+      (modal === "Assign bookings" ? "bulk-" + ids.join(",") : x.id)
+    );
   }
   return (
     <>
@@ -171,6 +188,8 @@ export function Spot() {
                 placeholder="Search ads"
                 value={text}
                 onChange={(e) => {
+                  check([]);
+                  pick("");
                   search(e.target.value);
                   move(0);
                 }}
@@ -179,10 +198,11 @@ export function Spot() {
             {shown.map((z: Obj) => (
               <div
                 key={z.id}
-                className={"queue " + (x.id === z.id ? "chosen" : "")}
+                className={"queue " + (x?.id === z.id ? "chosen" : "")}
               >
                 <input
                   type="checkbox"
+                  disabled={user.role === "Viewer" || busy}
                   aria-label={"Assign " + z.id}
                   checked={ids.includes(z.id)}
                   onChange={(e) =>
@@ -215,7 +235,7 @@ export function Spot() {
               >
                 Previous
               </button>
-              {ids.length ? (
+              {ids.length && x ? (
                 <button onClick={() => show("Assign bookings")}>
                   Assign {ids.length}
                 </button>
@@ -242,6 +262,12 @@ export function Spot() {
               </button>
             </div>
           </section>
+          {selected && !x && (
+            <section role="status">
+              This ad is unavailable in the selected week. Select an ad from the
+              review queue.
+            </section>
+          )}
           {x && (
             <section className="evidence" tabIndex={-1}>
               <h2>Scheduled ad {x.id}</h2>
@@ -375,13 +401,16 @@ export function Spot() {
                         name="owner"
                         required={modal === "Assign bookings"}
                         placeholder="Owner"
-                        defaultValue={r?.owner}
+                        defaultValue={
+                          modal === "Assign bookings" ? "" : r?.owner
+                        }
                       />
                       <textarea
                         name="note"
                         placeholder="Review note"
                         defaultValue={
-                          sessionStorage.getItem(draft()) || r?.note
+                          sessionStorage.getItem(draft()) ??
+                          (modal === "Assign bookings" ? "" : r?.note)
                         }
                         onChange={(e) =>
                           sessionStorage.setItem(draft(), e.target.value)
@@ -435,7 +464,14 @@ export function Signal() {
     <>
       <Header>
         {g.markets.length > 1 && (
-          <select aria-label="Market" onChange={(e) => choose(e.target.value)}>
+          <select
+            aria-label="Market"
+            value={g.market}
+            onChange={(e) => {
+              pick("");
+              choose(e.target.value);
+            }}
+          >
             {g.markets.map((k: string) => (
               <option key={k}>{k}</option>
             ))}
@@ -452,7 +488,11 @@ export function Signal() {
         {user.scope === "demo" && (
           <button
             className="primary"
-            disabled={user.role === "Viewer" || end !== user.dataset.end_day}
+            disabled={
+              busy ||
+              !["Admin", "Analyst"].includes(user.role) ||
+              end !== user.dataset.end_day
+            }
             onClick={() => show("Simulate incident")}
           >
             <Zap />

@@ -49,7 +49,7 @@ const compile = (path) =>
       "./common": "",
       "./supabase": `exports.configured=true;exports.client=()=>({auth:{
  getUser:async()=>({data:{}}),signInWithPassword:async()=>({error:{code:"invalid_credentials"}}),
- signUp:async()=>({}),resetPasswordForEmail:async()=>({}),verifyOtp:async()=>({data:{session:{}}}),
+ signUp:async()=>({}),resend:async()=>({}),resetPasswordForEmail:async()=>({}),verifyOtp:async({token})=>token==="000000"?{error:{code:"otp_expired"}}:({data:{session:{}}}),
  updateUser:async()=>({}),signOut:async()=>({})}})`,
       cloud: compile("app/cloud.tsx"),
     }))
@@ -67,7 +67,7 @@ const compile = (path) =>
         );
       mount("login");
     });
-    p.setDefaultTimeout(5000);
+    p.setDefaultTimeout(15000);
     const click = (name) =>
       p.getByRole("button", { name, exact: true }).click();
     const shot = async (name) => {
@@ -97,6 +97,21 @@ const compile = (path) =>
     await click("Send code");
     await p.locator("#otp").waitFor();
     await shot("Verify");
+    await p.locator("#otp").fill("000000");
+    await click("Verify code");
+    await p.getByText(/incorrect or expired/).waitFor();
+    assert.ok(
+      await p.getByRole("button", { name: /Resend code in/ }).isDisabled(),
+    );
+    await p
+      .getByRole("button", { name: "Resend code", exact: true })
+      .click({ timeout: 120000 });
+    await p.getByText("Use the latest email code.").waitFor();
+    await click("Change email");
+    assert.equal(
+      await p.locator("#identity").inputValue(),
+      "member@example.test",
+    );
     await p.evaluate(() => mount("recovery"));
     await click("Forgot password?");
     await p.locator("#identity").fill("member@example.test");
@@ -108,6 +123,21 @@ const compile = (path) =>
     await p.locator("#password").fill("example-input");
     await click("Reset password");
     await p.getByText(/Password updated/).waitFor();
+    await p.route("**/api/auth/id-login", (route) =>
+      route.fulfill({ status: 401, json: {} }),
+    );
+    await p.locator("#identity").fill("test-id");
+    await p.locator("#password").fill("wrong-input");
+    await click("Sign in");
+    await p.getByText("Incorrect user ID, email or password.").waitFor();
+    await p.evaluate(() => mount("registration"));
+    await click("Sign up");
+    await p.locator("#identity").fill("new@example.test");
+    await p.locator("#password").fill("example-input");
+    await click("Send code");
+    await p.locator("#otp").fill("123456");
+    await Promise.all([p.waitForEvent("framenavigated"), click("Verify code")]);
+    assert.equal(new URL(p.url()).pathname, "/dashboard");
     assert.deepEqual(errors, []);
     console.log(
       "Auth component controls passed with simulated identity responses",

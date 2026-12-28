@@ -192,7 +192,10 @@ function Cases() {
   const items = q.data.filter((x: Obj) =>
       JSON.stringify(x).toLowerCase().includes(search.toLowerCase()),
     ),
-    x = items.find((x: Obj) => x.id === key) || items[0];
+    x =
+      key && !search
+        ? items.find((row: Obj) => row.id === key)
+        : items.find((row: Obj) => row.id === key) || items[0];
   return (
     <div className="grid lower">
       <section>
@@ -231,6 +234,16 @@ function Cases() {
           }}
         />
       </section>
+      {key &&
+        !search &&
+        !x &&
+        (q.isFetching || q.error ? (
+          <Loading q={q} />
+        ) : (
+          <section role="status">
+            This issue is unavailable. Select an issue from the list.
+          </section>
+        ))}
       {x && (
         <section className="issue-detail" tabIndex={-1} key={x.id}>
           <h2>{x.issue}</h2>
@@ -264,45 +277,51 @@ function Cases() {
               {z.note}
             </p>
           ))}
-          {user.role !== "Viewer" && (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const form = e.currentTarget;
-                if (
-                  await post(
-                    "cases",
-                    { id: x.id, ...Object.fromEntries(new FormData(form)) },
-                    "Case updated",
+          {user.role !== "Viewer" &&
+            (x.status !== "Approved" || user.role === "Reviewer") && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const form = e.currentTarget;
+                  if (
+                    await post(
+                      "cases",
+                      { id: x.id, ...Object.fromEntries(new FormData(form)) },
+                      "Case updated",
+                    )
                   )
-                )
-                  form.reset();
-              }}
-            >
-              <input aria-label="Owner" placeholder="Owner" name="owner" />
-              <textarea
-                aria-label="Issue note"
-                name="note"
-                placeholder="Add a note (required to resolve)"
-              />
-              <select aria-label="Issue update" name="status">
-                {[
-                  "Comment",
-                  "Assigned",
-                  "Investigating",
-                  "Information requested",
-                  "Resolved",
-                  "Reopened",
-                  ...(user.role === "Reviewer" ? ["Approved"] : []),
-                ].map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </select>
-              <button disabled={busy} className="primary">
-                Save update
-              </button>
-            </form>
-          )}
+                    form.reset();
+                }}
+              >
+                <input aria-label="Owner" placeholder="Owner" name="owner" />
+                <textarea
+                  aria-label="Issue note"
+                  name="note"
+                  placeholder="Add a note (required to resolve)"
+                />
+                <select key={x.status} aria-label="Issue update" name="status">
+                  {(x.status === "Approved"
+                    ? ["Reopened"]
+                    : [
+                        "Comment",
+                        "Assigned",
+                        "Investigating",
+                        "Information requested",
+                        "Resolved",
+                        "Reopened",
+                        ...(user.role === "Reviewer" && x.status === "Resolved"
+                          ? ["Approved"]
+                          : []),
+                      ]
+                  ).map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+                <button disabled={busy} className="primary">
+                  Save update
+                </button>
+              </form>
+            )}
           <button
             onClick={async () => {
               if (process.env.NEXT_PUBLIC_CLOUD === "true") {
